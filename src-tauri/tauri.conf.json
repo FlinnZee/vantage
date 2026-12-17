@@ -1,0 +1,45 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Vantage",
+  "version": "1.0.0",
+  "identifier": "io.drv0id.vantage",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5123",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Vantage",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "theme": "Dark"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/vantage-backend"],
+    "resources": [],
+    "shortDescription": "OSINT link-analysis investigation workbench",
+    "longDescription": "Vantage is a desktop OSINT workbench. Drop an email, username, IP, domain, phone or crypto address and every configured source links into one investigation graph."
+  }
+}
