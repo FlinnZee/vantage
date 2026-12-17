@@ -1,27 +1,30 @@
 import { Dashboard, Graph, Mail, User, Phone, Server, Globe, Image, Settings, Owl } from "./Icons";
-import { useGraph } from "../store/graph";
+import { useGraph, type Screen } from "../store/graph";
+import { APP_VERSION } from "../version";
 
 interface NavItem {
   label: string;
+  screen: Screen;
   icon: (p: { className?: string }) => JSX.Element;
-  active?: boolean;
 }
 
 const WORKSPACE: NavItem[] = [
-  { label: "Dashboard", icon: Dashboard },
-  { label: "Investigation", icon: Graph, active: true },
+  { label: "Dashboard", screen: "dashboard", icon: Dashboard },
+  { label: "Investigation", screen: "investigation", icon: Graph },
 ];
 const LOOKUPS: NavItem[] = [
-  { label: "Email", icon: Mail },
-  { label: "Username", icon: User },
-  { label: "Phone", icon: Phone },
-  { label: "IP / Network", icon: Server },
-  { label: "Domain / DNS", icon: Globe },
-  { label: "Image / EXIF", icon: Image },
+  { label: "Email", screen: "email", icon: Mail },
+  { label: "Username", screen: "username", icon: User },
+  { label: "Phone", screen: "phone", icon: Phone },
+  { label: "IP / Network", screen: "ip", icon: Server },
+  { label: "Domain / DNS", screen: "domain", icon: Globe },
+  { label: "Image / EXIF", screen: "image", icon: Image },
 ];
-const SYSTEM: NavItem[] = [{ label: "Settings", icon: Settings }];
+const SYSTEM: NavItem[] = [{ label: "Settings", screen: "settings", icon: Settings }];
 
 function Group({ title, items }: { title: string; items: NavItem[] }) {
+  const current = useGraph((s) => s.screen);
+  const setScreen = useGraph((s) => s.setScreen);
   return (
     <div className="px-3">
       <div className="px-2.5 pb-1.5 pt-4 text-[11px] font-medium tracking-wide text-ink-faint">
@@ -30,25 +33,21 @@ function Group({ title, items }: { title: string; items: NavItem[] }) {
       <nav className="flex flex-col gap-0.5">
         {items.map((it) => {
           const Icon = it.icon;
+          const active = current === it.screen;
           return (
             <button
               key={it.label}
+              onClick={() => setScreen(it.screen)}
               className={
                 "group flex items-center gap-3 rounded-xl px-2.5 py-2 text-[13px] transition-all " +
-                (it.active
+                (active
                   ? "neu text-ink shadow-neu-sm"
                   : "text-ink-dim hover:bg-white/[0.03] hover:text-ink")
               }
             >
-              <Icon
-                className={
-                  it.active ? "h-[18px] w-[18px] text-accent" : "h-[18px] w-[18px]"
-                }
-              />
+              <Icon className={active ? "h-[18px] w-[18px] text-accent" : "h-[18px] w-[18px]"} />
               <span>{it.label}</span>
-              {it.active && (
-                <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent dot-glow" />
-              )}
+              {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-accent dot-glow" />}
             </button>
           );
         })}
@@ -66,7 +65,10 @@ export default function Sidebar() {
 
   return (
     <aside className="glass flex w-[236px] flex-shrink-0 flex-col rounded-2xl">
-      <div className="flex items-center gap-2.5 px-5 pb-1 pt-5">
+      <button
+        onClick={() => useGraph.getState().setScreen("dashboard")}
+        className="flex items-center gap-2.5 px-5 pb-1 pt-5 text-left"
+      >
         <div className="neu flex h-9 w-9 items-center justify-center rounded-xl">
           <Owl className="h-5 w-5 text-accent" />
         </div>
@@ -74,7 +76,7 @@ export default function Sidebar() {
           <div className="text-[15px] font-semibold leading-none text-ink">Vantage</div>
           <div className="mt-1 text-[11px] leading-none text-ink-faint">OSINT workbench</div>
         </div>
-      </div>
+      </button>
 
       <div className="flex-1 overflow-y-auto pb-4">
         <Group title="WORKSPACE" items={WORKSPACE} />
@@ -96,7 +98,7 @@ export default function Sidebar() {
       </div>
 
       <div className="flex items-center justify-between px-5 pb-4 text-[11px] text-ink-faint">
-        <span>v1.0.0</span>
+        <span>v{APP_VERSION}</span>
         <span>
           by <span className="font-mono text-ink-dim">dr.v0id</span>
         </span>

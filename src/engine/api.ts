@@ -3,14 +3,44 @@
 
 import type { Edge, Entity } from "./types";
 
-const BASE = (import.meta as { env?: Record<string, string> }).env?.VITE_API ?? "http://127.0.0.1:8000";
+export const BASE = (import.meta as { env?: Record<string, string> }).env?.VITE_API ?? "http://127.0.0.1:8000";
 
 export async function checkBackend(): Promise<boolean> {
   try {
-    const r = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1500) });
+    const r = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(2500) });
     return r.ok;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Poll /health until the backend answers or attempts run out.
+ * The bundled sidecar needs ~1–2s to boot, so the first lookup after a cold
+ * launch must wait instead of silently dropping to the mock engine.
+ */
+export async function waitForBackend(attempts = 8, delayMs = 700): Promise<boolean> {
+  for (let i = 0; i < attempts; i++) {
+    if (await checkBackend()) return true;
+    if (i < attempts - 1) await new Promise((r) => setTimeout(r, delayMs));
+  }
+  return false;
+}
+
+export interface SourceInfo {
+  id: string;
+  source: string;
+  accepts: string[];
+}
+
+export async function fetchSources(): Promise<SourceInfo[]> {
+  try {
+    const r = await fetch(`${BASE}/sources`, { signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (d.sources as SourceInfo[]) ?? [];
+  } catch {
+    return [];
   }
 }
 

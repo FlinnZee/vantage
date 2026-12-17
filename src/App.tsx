@@ -7,48 +7,73 @@ import TableView from "./components/TableView";
 import DetailsPanel from "./components/DetailsPanel";
 import EmptyState from "./components/EmptyState";
 import Legend from "./components/Legend";
+import DashboardView from "./components/DashboardView";
+import LookupView from "./components/LookupView";
+import ImageView from "./components/ImageView";
+import SettingsView from "./components/SettingsView";
 import { useGraph } from "./store/graph";
 
 export default function App() {
-  const status = useGraph((s) => s.status);
-  const view = useGraph((s) => s.view);
-  const hasData = useGraph((s) => s.entities.length > 0);
-  const pingBackend = useGraph((s) => s.pingBackend);
+  const screen = useGraph((s) => s.screen);
+  const watchBackend = useGraph((s) => s.watchBackend);
 
   useEffect(() => {
-    pingBackend();
-  }, [pingBackend]);
+    watchBackend();
+  }, [watchBackend]);
 
   return (
     <div className="flex h-full w-full gap-3 p-3">
       <Sidebar />
 
-      <main className="flex min-w-0 flex-1 flex-col gap-3">
-        <TopBar />
-        <Toolbar />
+      {screen === "investigation" ? (
+        <>
+          <main className="flex min-w-0 flex-1 flex-col gap-3">
+            <TopBar />
+            <Toolbar />
+            <InvestigationCanvas />
+          </main>
+          <DetailsPanel />
+        </>
+      ) : (
+        <main className="flex min-w-0 flex-1 flex-col">
+          {screen === "dashboard" && <DashboardView />}
+          {screen === "settings" && <SettingsView />}
+          {screen === "image" && <ImageView />}
+          {(screen === "email" ||
+            screen === "username" ||
+            screen === "phone" ||
+            screen === "ip" ||
+            screen === "domain") && <LookupView kind={screen} />}
+        </main>
+      )}
+    </div>
+  );
+}
 
-        <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl neu-inset">
-          {status === "idle" && !hasData ? (
-            <EmptyState />
-          ) : view === "table" ? (
-            <div className="h-full p-3">
-              <TableView />
-            </div>
-          ) : (
-            <GraphCanvas />
-          )}
+function InvestigationCanvas() {
+  const status = useGraph((s) => s.status);
+  const view = useGraph((s) => s.view);
+  const hasData = useGraph((s) => s.entities.length > 0);
 
-          {status === "running" && <ScanOverlay />}
-
-          {hasData && view === "graph" && (
-            <div className="pointer-events-none absolute bottom-3 left-3 right-16 flex justify-start">
-              <Legend />
-            </div>
-          )}
+  return (
+    <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl neu-inset">
+      {status === "idle" && !hasData ? (
+        <EmptyState />
+      ) : view === "table" ? (
+        <div className="h-full p-3">
+          <TableView />
         </div>
-      </main>
+      ) : (
+        <GraphCanvas />
+      )}
 
-      <DetailsPanel />
+      {status === "running" && <ScanOverlay />}
+
+      {hasData && view === "graph" && (
+        <div className="pointer-events-none absolute bottom-3 left-3 right-16 flex justify-start">
+          <Legend />
+        </div>
+      )}
     </div>
   );
 }

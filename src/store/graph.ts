@@ -7,9 +7,21 @@ import {
   runInvestigation as mockRun,
 } from "../engine/mockTransforms";
 import { readExif } from "../engine/exif";
-import { checkBackend, expandEntityApi, streamInvestigation } from "../engine/api";
+import { checkBackend, expandEntityApi, streamInvestigation, waitForBackend } from "../engine/api";
+
+export type Screen =
+  | "dashboard"
+  | "investigation"
+  | "email"
+  | "username"
+  | "phone"
+  | "ip"
+  | "domain"
+  | "image"
+  | "settings";
 
 interface GraphState {
+  screen: Screen;
   query: string;
   kind: InputKind;
   status: RunStatus;
@@ -20,12 +32,15 @@ interface GraphState {
   view: "graph" | "table";
   backendOnline: boolean | null;
 
+  setScreen: (s: Screen) => void;
   setQuery: (q: string) => void;
   setKind: (k: InputKind) => void;
   setView: (v: "graph" | "table") => void;
   select: (id: string | null) => void;
   pingBackend: () => Promise<void>;
+  watchBackend: () => void;
   run: () => Promise<void>;
+  search: (value: string, kind: InputKind) => Promise<void>;
   runImage: (file: File) => Promise<void>;
   expand: (id: string) => Promise<void>;
   reset: () => void;
@@ -37,6 +52,7 @@ function kindToEntity(kind: InputKind, value: string): EntityType {
 }
 
 export const useGraph = create<GraphState>((set, get) => ({
+  screen: "dashboard",
   query: "",
   kind: "auto",
   status: "idle",
@@ -47,6 +63,7 @@ export const useGraph = create<GraphState>((set, get) => ({
   view: "graph",
   backendOnline: null,
 
+  setScreen: (s) => set({ screen: s }),
   setQuery: (q) => set({ query: q }),
   setKind: (k) => set({ kind: k }),
   setView: (v) => set({ view: v }),
@@ -54,6 +71,30 @@ export const useGraph = create<GraphState>((set, get) => ({
 
   pingBackend: async () => {
     set({ backendOnline: await checkBackend() });
+  },
+
+  // Poll on startup until the bundled sidecar answers, then keep a slow
+  // heartbeat so the status reflects reality if the backend drops.
+  watchBackend: () => {
+    let stopped = false;
+    const loop = async () => {
+      const online = await waitForBackend(12, 900);
+      if (stopped) return;
+      set({ backendOnline: online });
+      // slow re-check every 20s
+      setTimeout(async () => {
+        if (stopped) return;
+        set({ backendOnline: await checkBackend() });
+        loop();
+      }, 20000);
+    };
+    loop();
+    void stopped;
+  },
+
+  search: async (value, kind) => {
+    set({ query: value, kind });
+    await get().run();
   },
 
   run: async () => {
@@ -68,7 +109,10 @@ export const useGraph = create<GraphState>((set, get) => ({
       selectedId: null,
     });
 
-    const online = await checkBackend();
+    // Cold-start tolerant: if the first probe misses, wait for the sidecar
+    // instead of dropping to mock data on the user's first query.
+    let online = await checkBackend();
+    if (!online) online = await waitForBackend(4, 800);
     set({ backendOnline: online });
 
     if (online) {
