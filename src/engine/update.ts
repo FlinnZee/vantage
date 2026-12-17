@@ -1,8 +1,13 @@
-// Lightweight, keyless update check against GitHub Releases.
-// No update server, no signing keys — compares the running version to the
-// latest published release and points the user at the download page.
+// Keyless update check against GitHub Releases.
+// There is no update server and no signing key: Vantage compares its own version
+// with the latest published release and sends the person to the release page.
+// The lookup engine asks GitHub, not the webview, so the check goes through the
+// proxy set in Settings like every lookup instead of revealing the real address.
 
-import { APP_VERSION, REPO, RELEASES_URL } from "../version";
+import { APP_VERSION, RELEASES_URL } from "../version";
+import { fetchRelease, health } from "./api";
+
+export { openExternal } from "../lib/pivot";
 
 export interface UpdateInfo {
   current: string;
@@ -10,15 +15,20 @@ export interface UpdateInfo {
   hasUpdate: boolean;
   url: string;
   notes?: string;
+  publishedAt?: string;
   error?: string;
 }
 
 function parse(v: string): number[] {
-  return v.replace(/^v/i, "").split(/[.+-]/).map((n) => parseInt(n, 10) || 0);
+  return v
+    .replace(/^v/i, "")
+    .split("-")[0]
+    .split(".")
+    .map((n) => parseInt(n, 10) || 0);
 }
 
-/** Returns true when a > b (semver-ish, numeric segments). */
-function isNewer(a: string, b: string): boolean {
+/** True when version a is newer than b. Numeric segments only; a pre-release suffix is ignored. */
+export function isNewer(a: string, b: string): boolean {
   const pa = parse(a);
   const pb = parse(b);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -29,44 +39,53 @@ function isNewer(a: string, b: string): boolean {
   return false;
 }
 
-export async function checkForUpdate(): Promise<UpdateInfo> {
-  const base: UpdateInfo = {
-    current: APP_VERSION,
-    latest: null,
-    hasUpdate: false,
-    url: RELEASES_URL,
-  };
+const OFFLINE = "Vantage could not check for updates because its lookup engine is not running.";
+
+// GitHub allows 60 unauthenticated API calls an hour per address, so a result is
+// reused for a while instead of asking again every time Settings is opened.
+const REUSE_MS = 10 * 60 * 1000;
+let last: { at: number; info: UpdateInfo } | null = null;
+
+/** A link to this project's releases page, judged the way the browser will read it (../ and \\ resolved). */
+function isReleasePage(link: string): boolean {
+  if (link === RELEASES_URL) return true;
   try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!r.ok) {
-      // 404 = no releases yet; treat as up to date rather than an error.
-      return r.status === 404 ? base : { ...base, error: `GitHub returned ${r.status}` };
-    }
-    const d = await r.json();
-    const latest = String(d.tag_name ?? "").replace(/^v/i, "") || null;
-    return {
-      ...base,
-      latest,
-      hasUpdate: latest ? isNewer(latest, APP_VERSION) : false,
-      url: d.html_url ?? RELEASES_URL,
-      notes: d.body ?? undefined,
-    };
-  } catch (e) {
-    return { ...base, error: e instanceof Error ? e.message : "network error" };
+    const url = new URL(link);
+    const base = new URL(RELEASES_URL);
+    return url.protocol === "https:" && url.host === base.host && url.pathname.startsWith(`${base.pathname}/`);
+  } catch {
+    return false;
   }
 }
 
-/** Open a URL in the user's default browser (Tauri shell, else a new tab). */
-export async function openExternal(url: string): Promise<void> {
+export async function checkForUpdate(opts: { fresh?: boolean } = {}): Promise<UpdateInfo> {
+  if (!opts.fresh && last && Date.now() - last.at < REUSE_MS && !last.info.error) return last.info;
+
+  const base: UpdateInfo = { current: APP_VERSION, latest: null, hasUpdate: false, url: RELEASES_URL };
+  let info: UpdateInfo;
   try {
-    const shell = await import("@tauri-apps/plugin-shell");
-    await shell.open(url);
-    return;
-  } catch {
-    // not running under Tauri (dev in a plain browser) — fall back
-    window.open(url, "_blank", "noopener,noreferrer");
+    const r = await fetchRelease(!!opts.fresh);
+    if (!r) {
+      // no published release yet, so nothing can be newer than this build
+      info = base;
+    } else {
+      const latest = r.version || null;
+      info = {
+        ...base,
+        latest,
+        hasUpdate: latest ? isNewer(latest, APP_VERSION) : false,
+        // the engine already limits this, but the link is opened in the browser, so it is checked here too
+        url: isReleasePage(r.url) ? r.url : RELEASES_URL,
+        notes: r.notes ?? undefined,
+        publishedAt: r.published_at ?? undefined,
+      };
+    }
+  } catch (e) {
+    // A refused connection and a GitHub or proxy failure both arrive as errors; asking the
+    // engine for its health tells a stopped engine apart from one that reported a problem.
+    const reported = e instanceof Error && e.message ? e.message : "The update check did not finish. Try again later.";
+    info = { ...base, error: (await health()) ? reported : OFFLINE };
   }
+  last = { at: Date.now(), info };
+  return info;
 }

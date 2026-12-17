@@ -1,0 +1,69 @@
+// What runs where. On capable desktops a scroll-scrubbed 3D drawing; anywhere
+// else the same drawing, flat. Then the settings screen, what leaves the
+// computer, and how to use the tool responsibly.
+
+import { useCallback, useState } from "react";
+import { saveData, useMedia, useReducedMotion } from "../lib/motion";
+import { Figure } from "../ui/Figure";
+import { SourceButton } from "../ui/Button";
+import { ArchFallback } from "./ArchFallback";
+import { ArchStage, RouteToggle, Steps } from "./ArchStage";
+import { Ledger } from "./Ledger";
+import { PRIVACY_LEAD } from "./privacyCopy";
+
+function webgl2(): boolean {
+  try {
+    return !!document.createElement("canvas").getContext("webgl2");
+  } catch {
+    return false;
+  }
+}
+
+export function Privacy() {
+  const desktop = useMedia("(min-width: 1024px)");
+  const reduced = useReducedMotion();
+  const [capable] = useState(() => webgl2() && !saveData());
+  const [failed, setFailed] = useState(false);
+  const fail = useCallback(() => setFailed(true), []);
+  const stage = desktop && capable && !reduced && !failed;
+
+  return (
+    <section className="sec sec-privacy" id="privacy" aria-labelledby="privacy-title" data-stage={stage || undefined}>
+      {stage ? (
+        <ArchStage onFail={fail} />
+      ) : (
+        <div className="wrap arch-flat">
+          <div className="sec-head">
+            <h2 className="h2" id="privacy-title">
+              What runs where
+            </h2>
+            <p className="lead">{PRIVACY_LEAD}</p>
+          </div>
+          <div className="arch-flat-body">
+            <div>
+              <Steps />
+              <RouteToggle />
+            </div>
+            <ArchFallback />
+          </div>
+        </div>
+      )}
+      <div className="wrap privacy-after">
+        <Figure name="settings" width="min(100vw - 64px, 760px)" className="privacy-fig" />
+        <Ledger />
+        <div className="use">
+          <h3 className="h3">Use it on what you may look into.</h3>
+          <p className="body">
+            Vantage reads what public sources already publish. It does not log in anywhere, guess passwords or get past privacy settings. Look yourself up, help someone who asked you
+            to, or work on systems and engagements you are authorised for. Never use what you find to harass, stalk or expose anyone. Privacy laws such as the GDPR, and the terms of the
+            sites you query, still apply to what you collect and keep. The app's first-run intro asks you to agree to this.
+          </p>
+          <div className="use-src">
+            <p className="body">MIT licensed. Read the code before you run it.</p>
+            <SourceButton />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

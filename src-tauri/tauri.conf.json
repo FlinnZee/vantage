@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Vantage",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "identifier": "io.drv0id.vantage",
   "build": {
     "frontendDist": "../dist",
@@ -10,36 +10,85 @@
     "beforeBuildCommand": "npm run build"
   },
   "app": {
+    "withGlobalTauri": false,
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Vantage",
         "width": 1440,
         "height": 900,
-        "minWidth": 1024,
-        "minHeight": 680,
+        "minWidth": 1100,
+        "minHeight": 700,
+        "center": true,
         "resizable": true,
         "fullscreen": false,
-        "center": true,
-        "theme": "Dark"
+        "decorations": false,
+        "shadow": true,
+        "visible": false,
+        "backgroundColor": "#0e0e0e",
+        "theme": "Dark",
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self' data:",
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:*",
+        "worker-src": "'self' blob:",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'none'",
+        "frame-src": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "publisher": "dr.v0id",
+    "copyright": "Copyright © 2026 dr.v0id",
+    "homepage": "https://github.com/FlinnZee/vantage",
+    "category": "Utility",
+    "license": "MIT",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "externalBin": ["binaries/vantage-backend"],
-    "resources": [],
+    "resources": {
+      "../backend/dist/vantage-backend": "engine",
+      "../LICENSE": "LICENSE.txt",
+      "../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    },
     "shortDescription": "OSINT link-analysis investigation workbench",
-    "longDescription": "Vantage is a desktop OSINT workbench. Drop an email, username, IP, domain, phone or crypto address and every configured source links into one investigation graph."
+    "longDescription": "Vantage is a desktop OSINT workbench by dr.v0id. Type an email, username, IP, domain, phone number or crypto address and every enabled source links its findings into one live investigation board.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh",
+        "startMenuFolder": "Vantage",
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

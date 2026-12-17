@@ -1,0 +1,572 @@
+"""Email address sources: recon (Gravatar avatar, mail servers, username guess), Gravatar profile,
+breach index and the disposable-domain check."""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import quote, unquote, urlsplit
+
+from ..hosts import host_of, http_url, registrable_domain
+from ..net import BadResponse, FetchError
+from ..registry import Ctx, Result, SourceError, SourceLimited, register
+from ..resolver import DnsError
+from ..types import Entity, TimePoint
+from ._util import DATA_DIR, dig, fetch_json, finding, iso_time, read_json, text_of
+
+FREEMAIL = frozenset(
+    """
+    gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com ymail.com rocketmail.com
+    icloud.com me.com mac.com aol.com proton.me protonmail.com protonmail.ch pm.me gmx.com gmx.de gmx.net
+    web.de yandex.com yandex.ru ya.ru mail.ru inbox.ru list.ru bk.ru rambler.ru zoho.com zohomail.com
+    tutanota.com tuta.io tutamail.com fastmail.com hey.com qq.com 163.com 126.com sina.com naver.com
+    daum.net hanmail.net rediffmail.com seznam.cz libero.it laposte.net orange.fr free.fr t-online.de
+    btinternet.com comcast.net verizon.net att.net sbcglobal.net cox.net
+    """.split()
+)
+
+# local parts that name a role or a mailbox, not a person
+_ROLE_LOCALS = frozenset(
+    "admin administrator contact info hello hi support help sales billing office mail email noreply no-reply "
+    "postmaster webmaster abuse security team jobs careers press marketing hr test user".split()
+)
+_USERNAME = re.compile(r"[A-Za-z0-9._-]{3,40}")
+
+_PROVIDERS = (
+    ("google", "Google Workspace"),
+    ("outlook", "Microsoft 365"),
+    ("microsoft", "Microsoft 365"),
+    ("zoho", "Zoho Mail"),
+    ("protonmail", "Proton Mail"),
+    ("proton.ch", "Proton Mail"),
+    ("icloud", "iCloud Mail"),
+    ("yahoodns", "Yahoo Mail"),
+    ("secureserver", "GoDaddy Email"),
+    ("pphosted", "Proofpoint"),
+    ("mimecast", "Mimecast"),
+    ("messagelabs", "Broadcom Email Security"),
+    ("barracuda", "Barracuda"),
+    ("messagingengine", "Fastmail"),
+    ("mailgun", "Mailgun"),
+    ("sendgrid", "SendGrid"),
+    ("awsapps", "Amazon WorkMail"),
+    ("amazonses", "Amazon SES"),
+    ("yandex", "Yandex Mail"),
+    ("migadu", "Migadu"),
+    ("improvmx", "ImprovMX"),
+    ("forwardemail", "Forward Email"),
+    ("mxroute", "MXroute"),
+    ("ovh", "OVH Mail"),
+    ("ionos", "IONOS Mail"),
+    ("hostinger", "Hostinger Mail"),
+    ("privateemail", "Namecheap Private Email"),
+    ("titan.email", "Titan Mail"),
+    ("tutanota", "Tuta Mail"),
+)
+
+
+def split_email(value: str) -> tuple[str, str]:
+    email = value.strip().lower()
+    if email.count("@") != 1:
+        raise SourceError("That is not an email address.")
+    local, domain = email.split("@")
+    return local, domain
+
+
+def is_freemail(domain: str) -> bool:
+    return domain.lower() in FREEMAIL
+
+
+def mail_provider(mx_hosts: list[str]) -> str | None:
+    joined = " ".join(mx_hosts).lower()
+    for key, name in _PROVIDERS:
+        if key in joined:
+            return name
+    return None
+
+
+def mail_host_entity(mx_hosts: list[str]) -> Entity:
+    provider = mail_provider(mx_hosts)
+    value = provider or registrable_domain(mx_hosts[0])
+    return Entity(
+        type="org",
+        value=value,
+        label=value,
+        props={"mail_servers": ", ".join(mx_hosts[:4]), "role": "mail provider"},
+        confidence="confirmed",
+        method="MX record",
+    )
+
+
+def username_guess(local: str) -> str | None:
+    handle = local.split("+", 1)[0]
+    if not _USERNAME.fullmatch(handle) or handle.lower() in _ROLE_LOCALS or not re.search(r"[a-z]", handle):
+        return None
+    return handle
+
+
+def sha256_hex(email: str) -> str:
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+
+
+def md5_hex(email: str) -> str:
+    return hashlib.md5(email.strip().lower().encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+# ---------------------------------------------------------------- email recon
+@register(
+    "email",
+    "Email recon",
+    {"email"},
+    "Gravatar avatar, the domain's mail servers and a username guessed from the address",
+)
+async def email_recon(entity: Entity, ctx: Ctx) -> Result:
+    local, domain = split_email(entity.value)
+    out = Result()
+    notes: list[str] = []
+
+    digest = sha256_hex(entity.value)
+    try:
+        res = await ctx.net.get(f"https://www.gravatar.com/avatar/{digest}", params={"d": "404", "s": "200"})
+        if res.status == 200:
+            out.annotate(
+                entity,
+                props={"gravatar": "yes"},
+                avatar=f"https://www.gravatar.com/avatar/{digest}?s=200",
+            )
+        elif res.status != 404:
+            notes.append(f"Gravatar answered HTTP {res.status}")
+    except FetchError as exc:
+        notes.append(f"Gravatar check failed: {exc}")
+
+    if is_freemail(domain):
+        out.annotate(entity, props={"mail_provider": f"{domain} (free mail service)"})
+    else:
+        out.link(
+            entity,
+            Entity(type="domain", value=domain, label=domain, confidence="confirmed", method="domain of the email address"),
+            "domain",
+        )
+        try:
+            mx = await ctx.dns.query(domain, "MX")
+        except DnsError as exc:
+            mx = None
+            notes.append(str(exc))
+        if mx:
+            out.link(entity, mail_host_entity(mx), "mail host")
+        elif mx is not None:
+            out.annotate(
+                entity,
+                findings=[
+                    finding(
+                        "No mail server",
+                        f"{domain} has no MX record, so this address probably cannot receive mail",
+                        "medium",
+                        "Email recon",
+                    )
+                ],
+            )
+
+    handle = username_guess(local)
+    if handle:
+        out.link(
+            entity,
+            Entity(type="username", value=handle, label=handle, confidence="unverified", method="local part of the email address"),
+            "handle",
+        )
+    if notes:
+        out.note = "; ".join(notes)
+    return out
+
+
+# ---------------------------------------------------------------- gravatar profile
+# hosts whose profile URLs carry a username that is worth searching on its own
+_HANDLE_HOSTS = {
+    "github.com": "GitHub",
+    "gitlab.com": "GitLab",
+    "twitter.com": "X",
+    "x.com": "X",
+    "instagram.com": "Instagram",
+    "tiktok.com": "TikTok",
+    "reddit.com": "Reddit",
+    "twitch.tv": "Twitch",
+    "medium.com": "Medium",
+    "youtube.com": "YouTube",
+    "keybase.io": "Keybase",
+}
+_SKIP_SEGMENTS = frozenset({"user", "u", "users", "c", "channel"})
+
+
+def handle_from_url(url: str) -> str | None:
+    host = host_of(url)
+    if not host:
+        return None
+    base = host[4:] if host.startswith("www.") else host
+    if base not in _HANDLE_HOSTS:
+        return None
+    segments = [s for s in unquote(urlsplit(url).path).split("/") if s]
+    while segments and segments[0].lower() in _SKIP_SEGMENTS:
+        segments.pop(0)
+    if not segments:
+        return None
+    handle = segments[0].lstrip("@")
+    return handle if _USERNAME.fullmatch(handle) or re.fullmatch(r"[A-Za-z0-9_]{1,2}", handle) else None
+
+
+@dataclass
+class LinkedAccount:
+    label: str
+    url: str
+    username: str | None
+    verified: bool
+
+
+@dataclass
+class GravatarProfile:
+    profile_url: str
+    display_name: str | None = None
+    avatar_url: str | None = None
+    location: str | None = None
+    about: str | None = None
+    job_title: str | None = None
+    company: str | None = None
+    accounts: list[LinkedAccount] = field(default_factory=list)
+    links: list[tuple[str, str]] = field(default_factory=list)
+
+
+def parse_v3(data: dict[str, Any]) -> GravatarProfile | None:
+    url = http_url(str(data.get("profile_url") or ""))
+    if not url:
+        return None
+    profile = GravatarProfile(
+        profile_url=url,
+        display_name=text_of(data.get("display_name"), 120),
+        avatar_url=http_url(str(data.get("avatar_url") or "")),
+        location=text_of(data.get("location"), 120),
+        about=text_of(data.get("description"), 300),
+        job_title=text_of(data.get("job_title"), 120),
+        company=text_of(data.get("company"), 120),
+    )
+    for acc in data.get("verified_accounts") or []:
+        if not isinstance(acc, dict) or acc.get("is_hidden"):
+            continue
+        link = http_url(str(acc.get("url") or ""))
+        if link:
+            label = text_of(acc.get("service_label"), 60) or (host_of(link) or "Account")
+            profile.accounts.append(LinkedAccount(label, link, handle_from_url(link), True))
+    for item in data.get("links") or []:
+        if isinstance(item, dict):
+            link = http_url(str(item.get("url") or ""))
+            if link:
+                profile.links.append((text_of(item.get("label"), 80) or link, link))
+    return profile
+
+
+def parse_legacy(data: dict[str, Any]) -> GravatarProfile | None:
+    entry = dig(data, "entry.0")
+    if not isinstance(entry, dict):
+        return None
+    url = http_url(str(entry.get("profileUrl") or ""))
+    if not url:
+        return None
+    profile = GravatarProfile(
+        profile_url=url,
+        display_name=text_of(entry.get("displayName") or dig(entry, "name.formatted"), 120),
+        avatar_url=http_url(str(entry.get("thumbnailUrl") or "")),
+        location=text_of(entry.get("currentLocation"), 120),
+        about=text_of(entry.get("aboutMe"), 300),
+    )
+    for acc in entry.get("accounts") or []:
+        if not isinstance(acc, dict):
+            continue
+        link = http_url(str(acc.get("url") or ""))
+        if not link:
+            continue
+        label = text_of(acc.get("name") or acc.get("shortname") or acc.get("domain"), 60) or "Account"
+        username = text_of(acc.get("username"), 40)
+        if username and not _USERNAME.fullmatch(username):
+            username = None
+        verified = str(acc.get("verified")).lower() == "true"
+        profile.accounts.append(LinkedAccount(label, link, username or handle_from_url(link), verified))
+    for item in entry.get("urls") or []:
+        if isinstance(item, dict):
+            link = http_url(str(item.get("value") or ""))
+            if link:
+                profile.links.append((text_of(item.get("title"), 80) or link, link))
+    return profile
+
+
+async def fetch_gravatar(ctx: Ctx, email: str) -> GravatarProfile | None:
+    res = await ctx.net.get(
+        f"https://api.gravatar.com/v3/profiles/{sha256_hex(email)}", headers={"Accept": "application/json"}
+    )
+    if res.status == 404:
+        return None
+    if res.ok:
+        data = read_json(res, "Gravatar")
+        return parse_v3(data) if isinstance(data, dict) else None
+    if res.status == 429:
+        raise SourceLimited("Gravatar is rate limiting this machine; try again later")
+    # the v3 API wants a key from some networks; the old public JSON endpoint does not
+    data = await fetch_json(ctx, f"https://en.gravatar.com/{md5_hex(email)}.json", "Gravatar")
+    return parse_legacy(data) if isinstance(data, dict) else None
+
+
+def gravatar_result(entity: Entity, profile: GravatarProfile) -> Result:
+    out = Result()
+    account = out.link(
+        entity,
+        Entity(
+            type="account",
+            value=profile.profile_url,
+            label="Gravatar",
+            props={
+                "platform": "Gravatar",
+                "category": "Social",
+                "display_name": profile.display_name,
+                "about": profile.about,
+                "job_title": profile.job_title,
+                "company": profile.company,
+            },
+            confidence="confirmed",
+            method="Gravatar API",
+            url=profile.profile_url,
+            avatar=profile.avatar_url,
+        ),
+        "profile",
+    )
+    if profile.avatar_url:
+        out.annotate(entity, avatar=profile.avatar_url)
+
+    anchor: Entity = account
+    name = profile.display_name
+    if name and " " in name and "@" not in name:
+        anchor = out.link(
+            account,
+            Entity(
+                type="person",
+                value=profile.profile_url,
+                label=name,
+                props={"job_title": profile.job_title, "company": profile.company},
+                confidence="confirmed",
+                method="Gravatar profile name",
+                url=profile.profile_url,
+                avatar=profile.avatar_url,
+            ),
+            "identity",
+        )
+    if profile.location:
+        out.link(
+            anchor,
+            Entity(type="location", value=profile.location, label=profile.location, confidence="likely", method="Gravatar profile location"),
+            "location",
+        )
+    if profile.company:
+        out.link(
+            anchor,
+            Entity(type="org", value=profile.company, label=profile.company, confidence="likely", method="Gravatar profile company"),
+            "works at",
+        )
+    for acc in profile.accounts[:15]:
+        confidence = "confirmed" if acc.verified else "likely"
+        linked = out.link(
+            account,
+            Entity(
+                type="account",
+                value=acc.url,
+                label=acc.label,
+                props={"platform": acc.label, "username": acc.username},
+                confidence=confidence,
+                method="verified on Gravatar" if acc.verified else "listed on Gravatar",
+                url=acc.url,
+            ),
+            "linked account",
+        )
+        if acc.username:
+            out.link(
+                linked,
+                Entity(
+                    type="username",
+                    value=acc.username,
+                    label=acc.username,
+                    confidence=confidence,
+                    method=f"handle of the {acc.label} account linked on Gravatar",
+                ),
+                "handle",
+            )
+    for title, link in profile.links[:8]:
+        out.link(account, Entity(type="url", value=link, label=title, confidence="confirmed", method="link on the Gravatar profile", url=link), "website")
+    return out
+
+
+@register(
+    "gravatar",
+    "Gravatar profile",
+    {"email"},
+    "Public Gravatar profile: display name, location, avatar and linked accounts",
+)
+async def gravatar_profile(entity: Entity, ctx: Ctx) -> Result:
+    split_email(entity.value)
+    profile = await fetch_gravatar(ctx, entity.value)
+    if profile is None:
+        return Result()
+    return gravatar_result(entity, profile)
+
+
+# ---------------------------------------------------------------- breaches
+XON = "https://api.xposedornot.com/v1"
+_DATA_CLASS_SPLIT = re.compile(r"[;,]")
+
+
+@dataclass
+class Breach:
+    name: str
+    year: str | None = None
+    exposed: list[str] = field(default_factory=list)
+    records: int | None = None
+    domain: str | None = None
+    industry: str | None = None
+    verified: str | None = None
+
+
+def parse_analytics(data: Any) -> list[Breach] | None:
+    """Breaches from /breach-analytics; None when the answer has no breach section at all."""
+    if not isinstance(data, dict):
+        return None
+    exposed = data.get("ExposedBreaches")
+    if exposed is None:
+        return [] if "ExposedBreaches" in data else None
+    details = exposed.get("breaches_details") if isinstance(exposed, dict) else None
+    if not isinstance(details, list):
+        return None
+    out: list[Breach] = []
+    for row in details:
+        if not isinstance(row, dict):
+            continue
+        name = text_of(row.get("breach"), 120)
+        if not name:
+            continue
+        classes = [c.strip().lower() for c in _DATA_CLASS_SPLIT.split(str(row.get("xposed_data") or "")) if c.strip()]
+        records = row.get("xposed_records")
+        out.append(
+            Breach(
+                name=name,
+                year=iso_time(text_of(row.get("xposed_date"), 20)),
+                exposed=classes,
+                records=records if isinstance(records, int) and not isinstance(records, bool) else None,
+                domain=text_of(row.get("domain"), 120),
+                industry=text_of(row.get("industry"), 80),
+                verified=text_of(row.get("verified"), 10),
+            )
+        )
+    return out
+
+
+def parse_check_email(data: Any) -> list[Breach]:
+    names = data.get("breaches") if isinstance(data, dict) else None
+    if isinstance(names, list) and names and isinstance(names[0], list):
+        names = names[0]
+    if not isinstance(names, list):
+        return []
+    return [Breach(name=n) for n in (text_of(x, 120) for x in names) if n]
+
+
+def breach_entity(b: Breach) -> Entity:
+    passwords = any("password" in c for c in b.exposed)
+    severity = "high" if passwords or not b.exposed else "medium"
+    value = f"{b.name} ({b.year[:4]})" if b.year else b.name
+    return Entity(
+        type="breach",
+        value=b.name,
+        label=b.name,
+        props={
+            "exposed": ", ".join(b.exposed),
+            "records": f"{b.records:,}" if b.records else None,
+            "domain": b.domain,
+            "industry": b.industry,
+            "verified": b.verified,
+        },
+        findings=[finding("Breached in", value, severity, "XposedOrNot")],
+        confidence="confirmed",
+        method="breach index",
+        times=[TimePoint(f"{b.name} breach", b.year)] if b.year else [],
+    )
+
+
+async def _breaches(ctx: Ctx, email: str) -> list[Breach]:
+    try:
+        res = await ctx.net.get(f"{XON}/breach-analytics", params={"email": email}, headers={"Accept": "application/json"})
+    except FetchError:
+        res = None
+    if res is not None:
+        if res.status == 404:
+            return []
+        if res.status == 429:
+            raise SourceLimited("XposedOrNot is rate limiting this machine; try again later")
+        if res.ok:
+            try:
+                parsed = parse_analytics(res.json())
+            except BadResponse:
+                parsed = None
+            if parsed is not None:
+                return parsed
+    # the analytics endpoint failed or changed shape; the plain check still lists breach names
+    data = await fetch_json(ctx, f"{XON}/check-email/{quote(email, safe='@')}", "XposedOrNot")
+    return parse_check_email(data) if data is not None else []
+
+
+@register(
+    "xposedornot",
+    "XposedOrNot breaches",
+    {"email"},
+    "Known data breaches that included this address (breach names and what kind of data leaked, never the data)",
+)
+async def xposedornot(entity: Entity, ctx: Ctx) -> Result:
+    split_email(entity.value)
+    breaches = await _breaches(ctx, entity.value.strip().lower())
+    out = Result()
+    for b in breaches[:40]:
+        out.link(entity, breach_entity(b), "breached in")
+    return out
+
+
+# ---------------------------------------------------------------- disposable
+def _load_disposable() -> frozenset[str]:
+    lines = (DATA_DIR / "disposable_domains.txt").read_text(encoding="utf-8").splitlines()
+    return frozenset(line.strip().lower() for line in lines if line.strip() and not line.startswith("#"))
+
+
+DISPOSABLE = _load_disposable()
+
+
+def is_disposable(domain: str) -> bool:
+    d = domain.lower().rstrip(".")
+    return d in DISPOSABLE or registrable_domain(d) in DISPOSABLE
+
+
+@register(
+    "disposable",
+    "Disposable email check",
+    {"email"},
+    f"Flags addresses on {len(DISPOSABLE)} known throwaway inbox services",
+    network=False,
+)
+async def disposable_email(entity: Entity, ctx: Ctx) -> Result:
+    _, domain = split_email(entity.value)
+    if not is_disposable(domain):
+        return Result()
+    out = Result()
+    out.annotate(
+        entity,
+        findings=[
+            finding(
+                "Disposable email domain",
+                f"{domain} is a throwaway inbox service, so the address says little about its owner",
+                "medium",
+                "Disposable email check",
+            )
+        ],
+        props={"disposable": "yes"},
+    )
+    return out

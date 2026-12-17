@@ -1,0 +1,15 @@
+/* rows settle in on first paint, a few milliseconds apart */
+.vt-row-in {
+  animation: vt-row-in 420ms var(--ease-out) both;
+  animation-delay: calc(var(--i) * 16ms + 60ms);
+}
+@keyframes vt-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

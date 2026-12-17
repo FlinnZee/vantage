@@ -1,0 +1,227 @@
+{
+ "sources": [
+  {
+   "id": "footprint",
+   "name": "Username footprint",
+   "accepts": [
+    "username"
+   ],
+   "description": "Looks for a profile with exactly this username on 75 sites",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "github",
+   "name": "GitHub profile",
+   "accepts": [
+    "username"
+   ],
+   "description": "Public GitHub profile: name, company, location, website, linked X account and join date",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "github_emails",
+   "name": "GitHub commits",
+   "accepts": [
+    "username"
+   ],
+   "description": "Email addresses in the author field of the user's recent public commits",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "email",
+   "name": "Email recon",
+   "accepts": [
+    "email"
+   ],
+   "description": "Gravatar avatar, the domain's mail servers and a username guessed from the address",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "gravatar",
+   "name": "Gravatar profile",
+   "accepts": [
+    "email"
+   ],
+   "description": "Public Gravatar profile: display name, location, avatar and linked accounts",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "xposedornot",
+   "name": "XposedOrNot breaches",
+   "accepts": [
+    "email"
+   ],
+   "description": "Known data breaches that included this address (breach names and what kind of data leaked, never the data)",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "disposable",
+   "name": "Disposable email check",
+   "accepts": [
+    "email"
+   ],
+   "description": "Flags addresses on 168 known throwaway inbox services",
+   "network": false,
+   "enabled": true
+  },
+  {
+   "id": "mail_security",
+   "name": "Mail security",
+   "accepts": [
+    "domain",
+    "email"
+   ],
+   "description": "SPF and DMARC records: how easily mail from this domain can be spoofed",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "dns",
+   "name": "DNS records",
+   "accepts": [
+    "domain"
+   ],
+   "description": "Addresses (A and AAAA), mail servers (MX) and name servers (NS)",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "crtsh",
+   "name": "Certificate transparency",
+   "accepts": [
+    "domain"
+   ],
+   "description": "Host names under the domain found in public TLS certificate logs (crt.sh)",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "hackertarget",
+   "name": "HackerTarget host search",
+   "accepts": [
+    "domain"
+   ],
+   "description": "Subdomains and their addresses from HackerTarget's free DNS data",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "web",
+   "name": "Website",
+   "accepts": [
+    "domain"
+   ],
+   "description": "Visits the site over HTTPS: title, server, redirects, security headers and TLS certificate",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "wayback",
+   "name": "Wayback Machine",
+   "accepts": [
+    "domain"
+   ],
+   "description": "When the site was first and last archived by the Internet Archive, and on how many days",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "rdap",
+   "name": "RDAP registry",
+   "accepts": [
+    "domain",
+    "ip"
+   ],
+   "description": "Registry record: registrar, registrant (when public) and key dates; or who an IP range is allocated to",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "ip_geo",
+   "name": "IP geolocation",
+   "accepts": [
+    "ip"
+   ],
+   "description": "Approximate location and network owner (ASN) of the address",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "internetdb",
+   "name": "Shodan InternetDB",
+   "accepts": [
+    "ip"
+   ],
+   "description": "Open ports, software, hostnames and version-based CVEs from Shodan's free scan data",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "rdns",
+   "name": "Reverse DNS",
+   "accepts": [
+    "ip"
+   ],
+   "description": "Host names the address points back to (PTR records)",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "tor_exit",
+   "name": "Tor exit list",
+   "accepts": [
+    "ip"
+   ],
+   "description": "Whether the address is a current Tor exit node (Tor Project list)",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "phone",
+   "name": "libphonenumber",
+   "accepts": [
+    "phone"
+   ],
+   "description": "Country, area, line type, original carrier and time zone from the number itself (offline)",
+   "network": false,
+   "enabled": true
+  },
+  {
+   "id": "crypto",
+   "name": "Blockchain lookup",
+   "accepts": [
+    "crypto"
+   ],
+   "description": "Balance, transaction count and first/latest activity of a Bitcoin or Ethereum address",
+   "network": true,
+   "enabled": true
+  },
+  {
+   "id": "discord",
+   "name": "Discord ID decoder",
+   "accepts": [
+    "discord"
+   ],
+   "description": "When the Discord account (or server, channel or message) with this ID was created, from the ID itself",
+   "network": false,
+   "enabled": true
+  },
+  {
+   "id": "name_permutations",
+   "name": "Name permutations",
+   "accepts": [
+    "name",
+    "person"
+   ],
+   "description": "Usernames people commonly build from a full name (guesses to check, not results)",
+   "network": false,
+   "enabled": true
+  }
+ ]
+}

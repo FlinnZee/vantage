@@ -1,0 +1,613 @@
+/* The investigation board. Everything here replaces xyflow's stock look. */
+
+.board-flow {
+  background: transparent;
+  --xy-selection-background-color: rgba(197, 253, 218, 0.045);
+  --xy-selection-border: 1px solid var(--mint-line);
+}
+
+.board-flow .react-flow__pane.draggable::before {
+  cursor: default;
+}
+.board-flow .react-flow__pane.dragging::before {
+  cursor: grabbing;
+}
+
+.board-flow .react-flow__selection {
+  border-radius: 6px;
+}
+/* the box xyflow draws around a multi selection adds nothing the mint rings do not */
+.board-flow .react-flow__nodesselection-rect {
+  background: transparent;
+  border: 1px dashed rgba(197, 253, 218, 0.16);
+  border-radius: 14px;
+}
+
+.board-flow .react-flow__node {
+  cursor: default;
+}
+.board-flow .react-flow__node.draggable.dragging {
+  cursor: grabbing;
+}
+.board-flow .react-flow__node:focus-visible {
+  outline: none;
+}
+.board-flow .react-flow__node:focus-visible .vn-body {
+  outline: 1.5px solid var(--mint-2);
+  outline-offset: 3px;
+}
+
+/* handles exist only so lines know where to attach: the centre of the card */
+.board-flow .vn-handle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transform: none;
+}
+
+/* ---------------- entity node ---------------- */
+
+.vn {
+  position: relative;
+  contain: layout style;
+  transition: opacity 260ms var(--ease-out), filter 260ms var(--ease-out);
+}
+.vn[data-dim] {
+  opacity: 0.16;
+  filter: saturate(0.4);
+}
+.vn-pop {
+  /* backwards, not both: holding the last frame would pin opacity at 1 and stop the node from dimming */
+  animation: vn-pop 620ms var(--ease-snap) backwards;
+}
+@keyframes vn-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.vn-body {
+  position: relative;
+  transform: translateY(0) scale(1) rotate(0deg);
+  transition:
+    transform 460ms var(--ease-snap),
+    box-shadow 220ms var(--ease-out),
+    border-color 200ms var(--ease-out),
+    background-color 200ms var(--ease-out);
+}
+
+.vn-card {
+  width: var(--w);
+  border-radius: var(--r-card);
+  border: 1px solid var(--wire);
+  background: linear-gradient(180deg, #1c1c1c 0%, var(--plate) 55%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.035),
+    0 12px 26px -16px rgba(0, 0, 0, 0.9);
+}
+.react-flow__node:hover .vn-card {
+  transform: translateY(-2px);
+  border-color: var(--wire-hi);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 22px 40px -18px rgba(0, 0, 0, 0.95),
+    0 0 0 1px rgba(255, 255, 255, 0.015);
+}
+
+.vn-card[data-tone="seed"] {
+  border-color: var(--mint-line);
+  background: linear-gradient(180deg, #1a201c 0%, #161917 60%);
+  box-shadow:
+    inset 0 1px 0 rgba(197, 253, 218, 0.08),
+    var(--bloom),
+    0 18px 40px -18px rgba(0, 0, 0, 0.95);
+}
+/* findings tint the card with the colour of their worst severity */
+.vn-card[data-tone="alarm"] {
+  border-color: color-mix(in srgb, var(--tint) 32%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 7%, #1b1b1b) 0%, color-mix(in srgb, var(--tint) 3%, var(--plate)) 60%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--tint) 8%, transparent),
+    0 0 28px -16px var(--tint),
+    0 12px 26px -16px rgba(0, 0, 0, 0.9);
+}
+.vn-card[data-tone="alarm"] .vn-foot {
+  border-color: color-mix(in srgb, var(--tint) 16%, transparent);
+}
+.vn-card[data-tone="alarm"] .vn-tile {
+  color: var(--tint);
+  border-color: color-mix(in srgb, var(--tint) 50%, transparent);
+  background: color-mix(in srgb, var(--tint) 8%, transparent);
+}
+
+.react-flow__node.selected .vn-card {
+  border-color: var(--mint-2);
+  box-shadow:
+    0 0 0 1px var(--mint-2),
+    0 0 34px -8px rgba(78, 139, 95, 0.95),
+    0 22px 44px -20px rgba(0, 0, 0, 0.95);
+}
+
+.react-flow__node.dragging .vn-body {
+  transform: translateY(-3px) scale(1.04) rotate(var(--tilt, 0deg));
+  transition:
+    transform 140ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+.react-flow__node.dragging .vn-card,
+.react-flow__node.dragging .vn-note,
+.react-flow__node.dragging .vn-image,
+.react-flow__node.dragging .vn-far-tile {
+  box-shadow:
+    var(--lift-drag),
+    0 0 0 1px var(--wire-hi);
+}
+.react-flow__node.dragging.selected .vn-card,
+.react-flow__node.dragging.selected .vn-far-tile {
+  box-shadow:
+    0 0 0 1px var(--mint-2),
+    0 0 34px -8px rgba(78, 139, 95, 0.95),
+    var(--lift-drag);
+}
+
+/* a slow ring while lookups run for this entity */
+.vn-running::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: calc(var(--r, 13px) + 7px);
+  border: 1px solid var(--mint-2);
+  pointer-events: none;
+  animation: vn-ring 2.2s var(--ease-out) infinite;
+}
+@keyframes vn-ring {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.985);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.09);
+  }
+}
+
+/* zoomed out: the schematic tile with its label underneath. The tile grows a
+   little as you zoom out and the label keeps a readable size, without changing
+   the measured box, so wires and layout stay put. */
+.vn {
+  --fs: clamp(1, calc(0.8 / var(--z, 1)), 1.9);
+}
+.vn-far {
+  width: var(--t);
+  height: var(--t);
+}
+.vn-far-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--t);
+  height: var(--t);
+  border-radius: var(--r, 12px);
+  /* seed and finding tiles are translucent; the plate keeps wires from showing through them */
+  background: var(--slab);
+  scale: var(--fs);
+  transition: box-shadow 200ms var(--ease-out);
+}
+.react-flow__node.selected .vn-far-tile {
+  box-shadow:
+    0 0 0 1.5px var(--mint-2),
+    0 0 26px -4px rgba(78, 139, 95, 0.95);
+}
+.react-flow__node:hover .vn-far {
+  transform: translateY(-2px);
+}
+.vn-far-label {
+  position: absolute;
+  top: calc(50% + var(--t) * var(--fs) / 2 + 7px / var(--z, 1));
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: clamp(11.5px, calc(12px / var(--z, 1)), 30px);
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  pointer-events: none;
+  text-align: center;
+  /* a plate in the board colour, so wires pass under the text instead of through it */
+  padding: 0 0.32em;
+  border-radius: 0.3em;
+  background: color-mix(in srgb, var(--slab) 88%, transparent);
+  transition: opacity 180ms var(--ease-out);
+}
+.vn-far-label[data-place="above"] {
+  top: auto;
+  bottom: calc(50% + var(--t) * var(--fs) / 2 + 7px / var(--z, 1));
+}
+.vn-far-label[data-place="hidden"],
+[data-tiny="1"] .vn-far-label:not([data-tone]) {
+  opacity: 0;
+}
+/* a label that stepped back comes forward for the node under the pointer or in hand */
+.react-flow__node:hover .vn-far-label,
+.react-flow__node.selected .vn-far-label {
+  opacity: 1;
+}
+.react-flow__node:hover .vn-far-label:not([data-tone]),
+.react-flow__node.selected .vn-far-label:not([data-tone]) {
+  color: var(--ink);
+}
+.vn-far-label[data-tone="seed"] {
+  color: var(--ink);
+  font-weight: 620;
+  font-stretch: 112%;
+}
+.vn-far-label[data-tone="alarm"] {
+  color: color-mix(in srgb, var(--tint, var(--alarm)) 72%, #ffffff);
+}
+.vn-far[data-tone="alarm"] .vn-tile {
+  color: var(--tint);
+  border-color: color-mix(in srgb, var(--tint) 55%, transparent);
+  background: color-mix(in srgb, var(--tint) 8%, transparent);
+}
+
+.vn-tile {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* an unexpanded lead: click to follow it. It sits centred on the right edge of
+   whatever is drawn: the card up close, the scaled tile from afar, where it also
+   keeps a clickable size on screen. */
+.vn-lead {
+  --k: 1;
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: 9px;
+  height: 9px;
+  translate: -50% -50%;
+  scale: var(--k);
+  border-radius: var(--r-joint);
+  border: 1px solid var(--wire-hi);
+  background: var(--ground);
+  cursor: pointer;
+  transition:
+    background 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    scale 260ms var(--ease-snap),
+    box-shadow 200ms var(--ease-out);
+}
+.vn-lead[data-far] {
+  --k: clamp(1, calc(0.75 / var(--z, 1)), 2);
+  left: calc(50% + var(--t) * var(--fs) / 2);
+}
+.vn-lead::before {
+  /* a bigger hit area than the 9px square */
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.react-flow__node:hover .vn-lead {
+  border-color: var(--mint-3);
+}
+.vn-lead:hover,
+.vn-lead:focus-visible {
+  background: var(--mint);
+  border-color: var(--mint);
+  scale: calc(var(--k) * 1.35);
+  box-shadow: 0 0 12px -1px var(--mint-3);
+  outline: none;
+}
+.vn-lead-tip {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  translate: 0 -50%;
+  /* the tip only shows while the square is enlarged; undo that so the text keeps its size */
+  transform-origin: 0 50%;
+  scale: calc(1 / 1.35);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.vn-lead:hover .vn-lead-tip,
+.vn-lead:focus-visible .vn-lead-tip {
+  opacity: 1;
+}
+
+.vn-joints {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  pointer-events: none;
+  animation: vn-fade 260ms var(--ease-out) both;
+}
+/* zoomed out the label sits under the tile, so the joints move above it and keep their size */
+.vn-joints-above {
+  top: auto;
+  bottom: calc(50% + var(--t, 46px) * clamp(1, calc(0.8 / var(--z, 1)), 1.9) / 2 + 8px / var(--z, 1));
+  transform: translateX(-50%) scale(clamp(1, calc(1 / var(--z, 1)), 2.6));
+  transform-origin: bottom center;
+  animation: none;
+}
+@keyframes vn-fade {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -3px);
+  }
+}
+
+/* ---------------- note and image ---------------- */
+
+.vn-note {
+  width: var(--w, 232px);
+  border-radius: var(--r-card);
+  border: 1px dashed var(--wire-hi);
+  background: var(--plate-hi);
+  box-shadow: 0 14px 30px -18px rgba(0, 0, 0, 0.9);
+}
+.react-flow__node:hover .vn-note {
+  transform: translateY(-2px);
+  box-shadow: 0 24px 40px -20px rgba(0, 0, 0, 0.95);
+}
+.react-flow__node.selected .vn-note {
+  border-color: var(--mint-3);
+  border-style: solid;
+}
+.vn-far-note {
+  border: 1px dashed var(--wire-hi);
+  background: var(--plate-hi);
+}
+.vn-note textarea {
+  resize: none;
+  background: transparent;
+  outline: none;
+  width: 100%;
+  overflow: hidden;
+}
+
+.vn-image {
+  width: 216px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--wire);
+  background: var(--plate);
+  overflow: hidden;
+  box-shadow: 0 14px 30px -18px rgba(0, 0, 0, 0.9);
+}
+.react-flow__node:hover .vn-image {
+  transform: translateY(-2px);
+  border-color: var(--wire-hi);
+}
+.react-flow__node.selected .vn-image {
+  border-color: var(--mint-2);
+  box-shadow:
+    0 0 0 1px var(--mint-2),
+    0 0 30px -10px rgba(78, 139, 95, 0.9);
+}
+
+/* ---------------- wires ---------------- */
+
+.wire-path {
+  fill: none;
+  stroke: #363636;
+  stroke-width: calc(1px / var(--z, 1));
+  transition:
+    stroke 200ms var(--ease-out),
+    opacity 240ms var(--ease-out);
+}
+.wire-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: calc(14px / var(--z, 1));
+  pointer-events: stroke;
+}
+.wire-joint {
+  fill: var(--ground);
+  stroke: var(--wire-hi);
+  stroke-width: calc(1px / var(--z, 1));
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(clamp(1, calc(1 / var(--z, 1)), 2.6));
+  transition:
+    fill 160ms,
+    stroke 160ms;
+  pointer-events: all;
+  cursor: help;
+}
+.wire[data-lit] .wire-path {
+  stroke: var(--mint-line);
+}
+.wire[data-lit] .wire-joint {
+  stroke: var(--mint-2);
+}
+.wire[data-hover] .wire-path {
+  stroke: var(--ink-3);
+}
+.wire[data-hover] .wire-joint {
+  fill: var(--mint);
+  stroke: var(--mint);
+}
+.wire[data-dim] {
+  opacity: 0.45;
+}
+.wire[data-dim="hard"] {
+  opacity: 0.08;
+}
+.wire-new .wire-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: wire-draw 760ms var(--ease-out) 120ms forwards;
+}
+.wire-new .wire-joint {
+  animation: wire-joint-in 360ms var(--ease-snap) 640ms both;
+}
+@keyframes wire-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes wire-joint-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.wire-label {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 10;
+}
+
+/* ---------------- minimap ---------------- */
+
+.board-flow .react-flow__minimap {
+  margin: 14px;
+  border-radius: var(--r-card);
+  overflow: hidden;
+  border: 1px solid var(--wire);
+  background: rgba(17, 17, 17, 0.92);
+  box-shadow: 0 16px 36px -18px rgba(0, 0, 0, 0.9);
+}
+.board-flow .board-mini {
+  animation: mini-in 360ms var(--ease-snap) both;
+}
+@keyframes mini-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+.board-flow .react-flow__minimap-mask {
+  fill: rgba(9, 9, 9, 0.7);
+}
+.board-flow .react-flow__minimap svg {
+  display: block;
+}
+
+.board-flow .react-flow__panel {
+  margin: 14px;
+}
+
+.reduce-motion .vn-pop,
+.reduce-motion .wire-new .wire-path {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+/* ---------------- search hub ---------------- */
+
+.hub-spoke {
+  stroke: var(--wire-hi);
+  stroke-width: 1px;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: wire-draw 700ms var(--ease-out) both;
+  transition: stroke 260ms var(--ease-out);
+}
+.hub-spoke[data-on] {
+  stroke: var(--mint-line);
+}
+.hub-signal {
+  stroke: var(--mint);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-dasharray: 9 91;
+  animation: hub-signal 1.5s linear infinite;
+  filter: drop-shadow(0 0 3px rgba(197, 253, 218, 0.8));
+}
+@keyframes hub-signal {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.hub-joint {
+  fill: var(--ground);
+  stroke: var(--wire-hi);
+  stroke-width: 1px;
+  animation: wire-joint-in 300ms var(--ease-out) both;
+  transition:
+    fill 200ms var(--ease-out),
+    stroke 200ms var(--ease-out);
+}
+.hub-joint[data-on] {
+  fill: var(--mint);
+  stroke: var(--mint);
+  filter: drop-shadow(0 0 4px rgba(78, 139, 95, 0.9));
+}
+
+.hub-core {
+  border: 1px solid #3b3b3b;
+  background:
+    radial-gradient(120% 95% at 50% 0%, #2d2d2d 0%, #1d1d1d 48%, #151515 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.55),
+    0 0 0 10px rgba(255, 255, 255, 0.012),
+    0 0 0 11px rgba(255, 255, 255, 0.03),
+    0 40px 70px -26px rgba(0, 0, 0, 0.95);
+  transform-style: preserve-3d;
+  transition:
+    border-color 300ms var(--ease-out),
+    box-shadow 300ms var(--ease-out);
+}
+.hub-core[data-on] {
+  border-color: var(--mint-3);
+  box-shadow:
+    inset 0 1px 0 rgba(197, 253, 218, 0.12),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.55),
+    0 0 0 10px rgba(197, 253, 218, 0.02),
+    0 0 0 11px rgba(197, 253, 218, 0.07),
+    0 0 50px -12px rgba(78, 139, 95, 0.8),
+    0 40px 70px -26px rgba(0, 0, 0, 0.95);
+}
+.hub-tile {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45),
+    0 14px 26px -16px rgba(0, 0, 0, 0.9);
+}
+.hub-tile-on {
+  box-shadow:
+    inset 0 1px 0 rgba(197, 253, 218, 0.12),
+    0 0 26px -6px rgba(78, 139, 95, 0.9);
+}
+
+/* ---------------- board chrome ---------------- */
+
+.board-drop {
+  background:
+    radial-gradient(60% 50% at 50% 50%, rgba(197, 253, 218, 0.07), transparent 70%),
+    rgba(14, 14, 14, 0.86);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px dashed var(--mint-3);
+  border-radius: var(--r-panel);
+}

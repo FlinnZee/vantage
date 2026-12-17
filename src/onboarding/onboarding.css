@@ -1,0 +1,30 @@
+@keyframes caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  50.01%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The scene sits on the right; the copy needs a calm ground on the left. */
+.intro-scrim {
+  background:
+    linear-gradient(90deg, var(--ground) 0%, rgba(14, 14, 14, 0.94) 30%, rgba(14, 14, 14, 0.55) 48%, rgba(14, 14, 14, 0) 64%),
+    linear-gradient(180deg, rgba(14, 14, 14, 0.6) 0%, rgba(14, 14, 14, 0) 18%, rgba(14, 14, 14, 0) 82%, rgba(14, 14, 14, 0.7) 100%);
+}
+
+.intro-light {
+  background: radial-gradient(640px 520px at 70% 50%, rgba(78, 139, 95, 0.13), transparent 70%);
+}
+
+@media (max-width: 979px) {
+  .intro-scrim {
+    background: linear-gradient(180deg, rgba(14, 14, 14, 0.2) 0%, rgba(14, 14, 14, 0.9) 45%, var(--ground) 70%);
+  }
+  .intro-light {
+    background: radial-gradient(520px 420px at 50% 28%, rgba(78, 139, 95, 0.12), transparent 70%);
+  }
+}

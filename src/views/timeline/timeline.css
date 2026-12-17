@@ -1,0 +1,46 @@
+/* zoom slider: a thin wire with a square handle, like the joints on the axis */
+.vt-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+.vt-range::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--wire-hi);
+}
+.vt-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -5px;
+  border-radius: 3px;
+  border: 1px solid var(--mint-2);
+  background: var(--plate-top);
+  box-shadow: 0 0 10px -2px var(--mint-3);
+  transition: transform 120ms var(--ease-out);
+}
+.vt-range:hover::-webkit-slider-thumb,
+.vt-range:active::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+.vt-range::-moz-range-track {
+  height: 1px;
+  background: var(--wire-hi);
+}
+.vt-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--mint-2);
+  background: var(--plate-top);
+}
+.vt-range:focus-visible {
+  outline: none;
+}
+.vt-range:focus-visible::-webkit-slider-thumb {
+  outline: 1.5px solid var(--mint-2);
+  outline-offset: 2px;
+}

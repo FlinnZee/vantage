@@ -1,0 +1,32 @@
+/* Turns the built hero into the 1200x630 sharing card: the mark, the headline,
+   the lead and the finished demo board, with the controls taken out. */
+.skip,
+.nav-links,
+.nav-end,
+.hero-actions,
+.hero-spec,
+.hero-strip,
+.hb-pill,
+.hb-help,
+.hb-chip,
+#app,
+.foot {
+  display: none !important;
+}
+.nav {
+  position: absolute !important;
+  inset: 0 0 auto;
+}
+.nav-in {
+  padding-top: 22px;
+}
+.hero {
+  min-height: 630px !important;
+}
+.hero-copy {
+  padding-top: 112px !important;
+}
+.hero-lead {
+  font-size: 19px !important;
+  line-height: 29px !important;
+}

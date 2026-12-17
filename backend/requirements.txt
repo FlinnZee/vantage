@@ -1,5 +1,6 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-httpx==0.28.1
-dnspython==2.7.0
-phonenumbers==8.13.52
+fastapi==0.168.2
+uvicorn==0.58.0
+httpx[socks]==0.29.0
+dnspython==2.9.2
+phonenumbers==9.0.45
+certifi==2026.11.20

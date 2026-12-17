@@ -1,0 +1,175 @@
+@import "@fontsource-variable/mona-sans/standard.css";
+@import "@fontsource-variable/martian-mono/standard.css";
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background:
+    radial-gradient(1100px 700px at 88% -12%, #1d1d1d 0%, transparent 62%),
+    var(--ground);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  font-feature-settings: "ss01", "ss02";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+.selectable {
+  user-select: text;
+}
+
+::selection {
+  background: rgba(197, 253, 218, 0.22);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 1.5px solid var(--mint-2);
+  outline-offset: 2px;
+}
+
+/* identifiers (emails, IPs, hashes, handles) — the only place mono is used */
+.ident {
+  font-family: var(--font-mono);
+  font-stretch: 87%;
+  font-size: 0.92em;
+  letter-spacing: -0.01em;
+}
+
+/* wide display cut of Mona Sans for headlines and the run counter */
+.display {
+  font-stretch: 125%;
+  font-weight: 720;
+  letter-spacing: -0.025em;
+  line-height: 0.98;
+}
+.display-soft {
+  font-stretch: 112%;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+}
+
+/* surfaces */
+.slab {
+  background: var(--slab);
+  border: 1px solid var(--wire);
+}
+.plate {
+  background: var(--plate);
+  border: 1px solid var(--wire);
+}
+.floating {
+  background: rgba(22, 22, 22, 0.94);
+  backdrop-filter: blur(18px) saturate(120%);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+  box-shadow: var(--lift-float);
+}
+
+/* the schematic dot field used behind empty states and the onboarding */
+.dot-field {
+  background-image: radial-gradient(circle, var(--dot) 1px, transparent 1.3px);
+  background-size: 18px 18px;
+}
+.dot-field-fade {
+  -webkit-mask-image: radial-gradient(ellipse 70% 65% at 60% 45%, #000 30%, transparent 78%);
+  mask-image: radial-gradient(ellipse 70% 65% at 60% 45%, #000 30%, transparent 78%);
+}
+
+/* a junction square — the 1px-lined joint from the reference */
+.joint {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-joint);
+  border: 1px solid var(--wire-hi);
+  background: var(--ground);
+  flex: none;
+}
+.joint[data-state="done"] {
+  background: var(--mint);
+  border-color: var(--mint);
+  box-shadow: 0 0 10px -1px var(--mint-3);
+}
+.joint[data-state="running"] {
+  border-color: var(--mint-2);
+  animation: joint-pulse 1s var(--ease-out) infinite;
+}
+.joint[data-state="error"] {
+  border-color: var(--alarm);
+}
+.joint[data-state="skipped"] {
+  border-style: dashed;
+  opacity: 0.5;
+}
+
+@keyframes joint-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(143, 227, 176, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(143, 227, 176, 0);
+  }
+}
+
+/* scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a2a2a;
+  border-radius: 8px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a3a3a;
+  background-clip: padding-box;
+  border: 3px solid transparent;
+}
+
+/* titlebar drag region (Tauri) */
+[data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}

@@ -1,0 +1,8 @@
+/* The Vantage site. Tokens come from the app; Tailwind's preflight goes first so
+   the page's own rules win over its element resets. */
+
+@import "../../../src/styles/tokens.css";
+@import "./tw.css";
+@import "./base.css";
+@import "./board.css";
+@import "./sections.css";
