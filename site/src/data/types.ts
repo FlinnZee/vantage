@@ -1,6 +1,6 @@
 // What the page calls each kind of result, the icon it draws for it, and how
 // sure and how serious results are: the app's own words, icons and rules
-// (src/lib/entity.tsx), for the kinds the page shows (the eight inputs and the
+// (src/lib/entity.tsx), for the kinds the page shows (what search takes and the
 // demo case's results). Kept here rather than imported: the app's table holds
 // every kind it knows, with an icon each, and importing any of it would put all
 // of them on the first screen.
@@ -13,10 +13,12 @@ import {
   EnvelopeSimple,
   Globe,
   HardDrives,
+  Hash,
   IdentificationCard,
   Image as ImageIcon,
   LinkSimple,
   MapPin,
+  Network,
   Phone,
   Plug,
   ShieldWarning,
@@ -50,6 +52,8 @@ const TYPES: Record<string, TypeInfo> = {
   wallet: { icon: Wallet, one: "Wallet" },
   discord: { icon: DiscordLogo, one: "Discord ID" },
   image: { icon: ImageIcon, one: "Image" },
+  asn: { icon: Network, one: "AS number" },
+  hash: { icon: Hash, one: "File hash" },
 };
 
 /** The name and icon for a kind of result or input. */

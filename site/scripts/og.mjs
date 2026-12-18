@@ -28,7 +28,7 @@ try {
   // a card is read at thumbnail size: the headline and one line, not the whole lead
   await page.evaluate(() => {
     const lead = document.querySelector(".hero-lead");
-    if (lead) lead.textContent = "Free, open-source OSINT workbench for Windows.";
+    if (lead) lead.textContent = "Free, open-source OSINT workbench for Windows and Linux.";
   });
   await page.waitForSelector(".hb-tile[data-label='ada-quill']");
   await page.waitForTimeout(300);

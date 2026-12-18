@@ -1,6 +1,6 @@
 // A sample case for first-time users. Every identifier here is fictional or from a
-// reserved documentation range (example.com, 203.0.113.0/24, 555-01xx numbers),
-// and the case is labelled Demo wherever it appears.
+// reserved documentation range (example.com, the .example TLD, 203.0.113.0/24), so no
+// link in it leads to a real profile, and the case is labelled Demo wherever it appears.
 
 import type { CaseDoc, Edge, Entity } from "../engine/types";
 import { edgeId, entityId } from "../lib/ids";
@@ -14,7 +14,7 @@ export function buildDemoCase(id: string): CaseDoc {
   const seed = ent({ type: "username", value: "ada-quill", label: "ada-quill", seed: true, depth: 0, source: "input" });
   const person = ent({
     type: "person",
-    value: "https://github.com/ada-quill",
+    value: "https://github.example/ada-quill",
     label: "Ada Quill",
     source: "GitHub profile",
     confidence: "confirmed",
@@ -25,12 +25,12 @@ export function buildDemoCase(id: string): CaseDoc {
   });
   const gh = ent({
     type: "account",
-    value: "https://github.com/ada-quill",
+    value: "https://github.example/ada-quill",
     label: "GitHub",
     source: "Username footprint",
     confidence: "confirmed",
     method: "GitHub API",
-    url: "https://github.com/ada-quill",
+    url: "https://github.example/ada-quill",
     depth: 1,
     props: { platform: "GitHub", category: "Developer" },
   });

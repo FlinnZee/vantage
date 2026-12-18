@@ -1,7 +1,8 @@
 // CSV and Markdown exports of a case.
 
-import type { CaseDoc, Entity } from "../engine/types";
-import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, topSeverity } from "../lib/entity";
+import type { Entity } from "../engine/types";
+import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, isIdentType, topSeverity } from "../lib/entity";
+import { isManual, type Case } from "../store/merge";
 import { APP_VERSION } from "../version";
 import { SEVERITY_ORDER, caseFacts, summarySentences } from "./summary";
 
@@ -36,9 +37,12 @@ const COLUMNS = [
   "url",
   "properties",
   "id",
+  // 2.1 columns go last, so a 2.0 reader that goes by position still finds every column it knew
+  "target",
+  "tags",
 ] as const;
 
-function row(e: Entity): string[] {
+function row(e: Entity, doc: Case): string[] {
   const src = (e.sources ?? (e.source ? [e.source] : [])).filter((s) => s !== "input");
   const sev = topSeverity(e);
   return [
@@ -61,15 +65,22 @@ function row(e: Entity): string[] {
       .map(([k, v]) => `${k}=${v}`)
       .join("; "),
     e.id,
+    doc.targets?.includes(e.id) ? "yes" : "",
+    (doc.tags?.[e.id] ?? []).join("; "),
   ];
 }
 
-export function buildCsv(doc: CaseDoc): string {
+export function buildCsv(doc: Case): string {
   const x = caseFacts(doc);
   const lines = [COLUMNS.join(",")];
-  for (const [, list] of x.byType) for (const e of list) lines.push(row(e).map(cell).join(","));
+  for (const [, list] of x.byType) for (const e of list) lines.push(row(e, doc).map(cell).join(","));
   // a byte order mark so Excel opens the file as UTF-8 instead of guessing
   return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
+function tagText(doc: Case, id: string): string {
+  const tags = doc.tags?.[id];
+  return tags?.length ? `, tagged ${tags.map(md).join(", ")}` : "";
 }
 
 function count(n: number, one: string): string {
@@ -90,7 +101,19 @@ function md(v: string): string {
   return v.replace(/[\r\n]+/g, " ").replace(/([\\`*_[\]<>#|!])/g, "\\$1");
 }
 
-export function buildMarkdown(doc: CaseDoc): string {
+// types whose value is what a person reads and types; the summary shows these as code
+const VALUE_TYPES = new Set(["email", "username", "domain", "ip", "phone", "crypto", "discord"]);
+
+/**
+ * An entity named in prose. Serials, transaction ids and full links read badly, so the label is
+ * used ("example.org (issued 2024)", "owner/name") unless the value is all there is.
+ */
+function nameOf(e: Entity): string {
+  if (VALUE_TYPES.has(e.type)) return code(e.value);
+  return e.type !== "url" && isIdentType(e.type) && e.label === e.value ? code(e.value) : md(e.label);
+}
+
+export function buildMarkdown(doc: Case): string {
   const x = caseFacts(doc);
   const out: string[] = [];
   out.push(`## ${md(doc.name)}`);
@@ -108,6 +131,12 @@ export function buildMarkdown(doc: CaseDoc): string {
   out.push("");
   out.push(summarySentences(x).map(md).join(" "));
 
+  const targets = (doc.targets ?? []).map((id) => doc.entities[id]).filter(Boolean);
+  if (targets.length) {
+    out.push("", "### Targets", "");
+    for (const e of targets) out.push(`- ${nameOf(e)} (${md(TYPE_META[e.type].one.toLowerCase())})${tagText(doc, e.id)}`);
+  }
+
   if (x.findings.length) {
     out.push("", "### Findings", "");
     for (const sev of SEVERITY_ORDER) {
@@ -122,7 +151,7 @@ export function buildMarkdown(doc: CaseDoc): string {
     const confirmed = list.filter((e) => e.confidence === "confirmed").length;
     const names = list
       .slice(0, 6)
-      .map((e) => (["email", "username", "domain", "ip", "phone", "crypto", "discord"].includes(e.type) ? code(e.value) : md(e.label)))
+      .map(nameOf)
       .join(", ");
     out.push(
       `- ${list.length} ${md(list.length === 1 ? TYPE_META[type].one.toLowerCase() : TYPE_META[type].many.toLowerCase())}${
@@ -134,6 +163,12 @@ export function buildMarkdown(doc: CaseDoc): string {
   if (x.places.length) {
     out.push("", "### Places", "");
     for (const p of x.places.slice(0, 10)) out.push(`- ${md(String(p.geo?.label ?? p.label ?? ""))}, ${code(`${p.geo!.lat.toFixed(5)}, ${p.geo!.lon.toFixed(5)}`)}`);
+  }
+
+  const hand = Object.values(doc.edges).filter((ed) => isManual(ed) && doc.entities[ed.source] && doc.entities[ed.target]);
+  if (hand.length) {
+    out.push("", "### Linked by hand", "");
+    for (const ed of hand) out.push(`- ${md(doc.entities[ed.source].label)} and ${md(doc.entities[ed.target].label)}${ed.label && ed.label !== "linked by hand" ? `: ${md(ed.label)}` : ""}`);
   }
 
   const notes = Object.values(doc.notes).filter((n) => n.text.trim());

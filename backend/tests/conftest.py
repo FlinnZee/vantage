@@ -15,6 +15,7 @@ BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
+from engine import geo_offline  # noqa: E402
 from engine.net import Limiter, Net  # noqa: E402
 from engine.registry import Ctx  # noqa: E402
 from engine.resolver import DnsError  # noqa: E402
@@ -22,6 +23,20 @@ from engine.settings import Settings  # noqa: E402
 from engine.types import Entity  # noqa: E402
 
 Handler = Callable[[httpx.Request], Any]
+
+
+class NoBundledDatabases(geo_offline.GeoDatabases):
+    """Never looks in engine/data, even when an app under test adds it back with its own folders."""
+
+    def set_folders(self, folders):  # type: ignore[no-untyped-def]
+        super().set_folders([f for f in folders if Path(f).resolve() != geo_offline.BUNDLED_DIR.resolve()])
+
+
+@pytest.fixture(autouse=True)
+def no_ip_databases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never read the DB-IP files a release build drops into engine/data: whether they are
+    there must not change what a test sees (8.8.8.8 would be answered offline)."""
+    monkeypatch.setattr(geo_offline, "DATABASES", NoBundledDatabases(folders=()))
 
 
 class FakeResolver:

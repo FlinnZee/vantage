@@ -3,6 +3,7 @@ itself (headers and TLS certificate) and the Wayback Machine."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import json
 import socket
@@ -24,14 +25,35 @@ from ..hosts import (
     within,
 )
 from ..net import Fetched, FetchError, iter_json_array_prefix
-from ..registry import Ctx, Result, SourceError, SourceLimited, register
+from ..registry import Ctx, Result, SourceError, register
 from ..resolver import DnsError
 from ..types import Entity, Finding, TimePoint
 from ._util import check_status, finding, html_title, iso_time, text_of
 from .email import mail_host_entity
+from .net_common import (
+    certificate_entity,
+    check_not_limited,
+    crtsh_serial_url,
+    homepage,
+    issuer_from_dn,
+    limited,
+    pacer,
+    san_name,
+    serial_value,
+)
 
 MAX_SUBDOMAINS = 40
 HTML_ACCEPT = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
+# certificates reported per domain by the certificate log sources, newest first
+MAX_CERTIFICATES = 6
+# names on a certificate that point outside the domain, linked as pivots per certificate
+MAX_SAN_PIVOTS = 5
+# names linked from the certificate the site itself serves
+MAX_LIVE_SANS = 20
+# A certificate naming more sites than this outside the domain is shared (a CDN's or a host's
+# certificate for its customers): those sites are probably unrelated to each other, so they
+# are only recorded, not linked as likely domains for the run to expand.
+SHARED_CERTIFICATE = 10
 
 
 def require_domain(entity: Entity) -> str:
@@ -115,6 +137,8 @@ def parse_ct_rows(res: Fetched) -> list[dict[str, Any]]:
             rows = json.loads(text) if text.strip() else []
         except ValueError:
             raise SourceError("crt.sh sent an answer Vantage could not read") from None
+    if not isinstance(rows, list):
+        raise SourceError("crt.sh sent an answer Vantage could not read")
     return [r for r in rows if isinstance(r, dict)]
 
 
@@ -142,7 +166,75 @@ def summarise_ct(rows: list[dict[str, Any]], domain: str) -> CtSummary:
     return out
 
 
-def ct_result(entity: Entity, domain: str, summary: CtSummary, truncated: bool) -> Result:
+@dataclass
+class CtCertificate:
+    entity: Entity
+    outside: list[str]  # names on it that are not under the domain: pivots to related sites
+    names: list[str] = field(default_factory=list)  # every name on it
+
+
+def crtsh_certificates(rows: list[dict[str, Any]], domain: str, limit: int = MAX_CERTIFICATES) -> list[CtCertificate]:
+    """The newest certificates in crt.sh's rows, one per serial (a precertificate and its
+    certificate share one), as certificate entities."""
+    first: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        serial = serial_value(row.get("serial_number"))
+        if serial and serial not in first:
+            first[serial] = row
+    newest = sorted(first.items(), key=lambda kv: iso_time(kv[1].get("not_before")) or "", reverse=True)[:limit]
+    out = []
+    for serial, row in newest:
+        names: list[str] = []
+        for raw in [row.get("common_name"), *str(row.get("name_value") or "").split("\n")[:200]]:
+            name = san_name(raw) if isinstance(raw, str) else None
+            if name and name not in names:
+                names.append(name)
+        crt_id = row.get("id")
+        cert = certificate_entity(
+            serial=serial,
+            common_name=text_of(row.get("common_name"), 200),
+            issuer=issuer_from_dn(row.get("issuer_name")),
+            names=names,
+            valid_from=iso_time(row.get("not_before")),
+            valid_until=iso_time(row.get("not_after")),
+            fingerprint=None,
+            log="crt.sh",
+            method="certificate transparency log (crt.sh)",
+            url=f"https://crt.sh/?id={crt_id}" if isinstance(crt_id, int) and not isinstance(crt_id, bool) else crtsh_serial_url(serial),
+        )
+        out.append(CtCertificate(cert, [n for n in names if not within(n, domain)], names))
+    return out
+
+
+def link_certificates(out: Result, entity: Entity, certs: list[CtCertificate], method: str) -> list[str]:
+    """domain -> certificate, and certificate -> the other sites it names (SAN pivots). Returns
+    notes for the shared certificates, whose other sites are recorded but not linked."""
+    shared: list[CtCertificate] = []
+    for cert in certs:
+        node = out.link(entity, cert.entity, "certificate")
+        if len(cert.outside) > SHARED_CERTIFICATE:
+            shared.append(cert)
+            continue
+        for name in cert.outside[:MAX_SAN_PIVOTS]:
+            out.link(node, Entity(type="domain", value=name, label=name, confidence="likely", method=method), "names")
+    if not shared:
+        return []
+    return [shared_certificate_note([c.entity.label for c in shared], [n for c in shared for n in c.outside])]
+
+
+def shared_certificate_note(labels: list[str], outside: list[str]) -> str:
+    """One sentence for every shared certificate together: a CDN's rotating certificates are
+    usually all shared and name the same sites."""
+    names = list(dict.fromkeys(outside))
+    shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    if len(labels) == 1:
+        return f"The certificate {labels[0]} also names {len(names)} other sites, so it is likely shared and they are not linked: {shown}"
+    return f"{len(labels)} certificates also name {len(names)} other sites, so they are likely shared and those sites are not linked: {shown}"
+
+
+def ct_result(
+    entity: Entity, domain: str, summary: CtSummary, truncated: bool, certificates: list[CtCertificate] | None = None
+) -> Result:
     out = Result()
     total = len(summary.names)
     for name in sorted(summary.names)[:MAX_SUBDOMAINS]:
@@ -166,7 +258,7 @@ def ct_result(entity: Entity, domain: str, summary: CtSummary, truncated: bool) 
         times.append(TimePoint("Latest certificate issued", summary.latest))
     if times or total:
         out.annotate(entity, times=times, props={"names_in_ct_logs": str(total) if total else None})
-    notes = []
+    notes = link_certificates(out, entity, certificates or [], "named on the same certificate (crt.sh)")
     if total > MAX_SUBDOMAINS:
         notes.append(f"Showing {MAX_SUBDOMAINS} of {total} host names from certificate logs")
     if truncated:
@@ -192,7 +284,7 @@ async def crtsh(entity: Entity, ctx: Ctx) -> Result:
         return Result()
     check_status(res, "crt.sh")
     rows = parse_ct_rows(res)
-    return ct_result(entity, domain, summarise_ct(rows, domain), res.truncated)
+    return ct_result(entity, domain, summarise_ct(rows, domain), res.truncated, crtsh_certificates(rows, domain))
 
 
 # ---------------------------------------------------------------- hackertarget
@@ -215,6 +307,30 @@ def parse_hostsearch(text: str, domain: str) -> list[tuple[str, str | None]]:
     return list(found.items())
 
 
+HACKERTARGET_PACE = 1.0  # seconds between requests from this machine, shared by every HackerTarget source
+
+
+async def hackertarget_text(ctx: Ctx, tool: str, query: str) -> str | None:
+    """The plain-text answer of one free HackerTarget API tool, or None when it found nothing.
+    Once HackerTarget says the free lookups are used up, the rest of the run does not ask it."""
+    check_not_limited(ctx, "HackerTarget")
+    await pacer("hackertarget", HACKERTARGET_PACE).wait()
+    check_not_limited(ctx, "HackerTarget")  # another lookup may have been told while this one waited
+    res = await ctx.net.get(f"https://api.hackertarget.com/{tool}/", params={"q": query}, headers={"Accept": "text/plain"})
+    if res.status == 429:
+        raise limited(ctx, "HackerTarget", "HackerTarget is rate limiting this machine; try again later")
+    check_status(res, "HackerTarget")
+    text = res.text().strip()
+    lowered = text.lower()
+    if "api count exceeded" in lowered or "increase quota" in lowered:
+        raise limited(ctx, "HackerTarget", "HackerTarget's free daily lookups are used up; try again tomorrow")
+    if not text or "no records found" in lowered or lowered.startswith("no dns a records found"):
+        return None
+    if lowered.startswith("error"):
+        raise SourceError(f"HackerTarget: {text_of(text, 160)}")
+    return text
+
+
 @register(
     "hackertarget",
     "HackerTarget host search",
@@ -224,16 +340,9 @@ def parse_hostsearch(text: str, domain: str) -> list[tuple[str, str | None]]:
 )
 async def hackertarget(entity: Entity, ctx: Ctx) -> Result:
     domain = require_domain(entity)
-    res = await ctx.net.get("https://api.hackertarget.com/hostsearch/", params={"q": domain}, headers={"Accept": "text/plain"})
-    check_status(res, "HackerTarget")
-    text = res.text().strip()
-    lowered = text.lower()
-    if "api count exceeded" in lowered or "increase quota" in lowered:
-        raise SourceLimited("HackerTarget's free daily lookups are used up; try again tomorrow")
-    if not text or "no records found" in lowered:
+    text = await hackertarget_text(ctx, "hostsearch", domain)
+    if text is None:
         return Result()
-    if lowered.startswith("error"):
-        raise SourceError(f"HackerTarget: {text_of(text, 160)}")
     hosts = parse_hostsearch(text, domain)
     out = Result()
 
@@ -266,6 +375,9 @@ class TlsInfo:
     names: list[str] = field(default_factory=list)
     error: str | None = None
     expired: bool = False
+    serial: str | None = None
+    subject: str | None = None
+    fingerprint: str | None = None  # SHA-256 of the certificate
 
 
 class TlsUnavailable(Exception):
@@ -281,17 +393,24 @@ def _cert_time(value: Any) -> str | None:
         return None
 
 
-def parse_peer_cert(cert: dict[str, Any]) -> TlsInfo:
-    issuer: dict[str, str] = {}
-    for rdn in cert.get("issuer") or ():
+def _rdns(seq: Any) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for rdn in seq or ():
         for key, value in rdn:
-            issuer.setdefault(key, value)
+            out.setdefault(key, value)
+    return out
+
+
+def parse_peer_cert(cert: dict[str, Any]) -> TlsInfo:
+    issuer = _rdns(cert.get("issuer"))
     names = [value for kind, value in cert.get("subjectAltName") or () if kind == "DNS"]
     return TlsInfo(
         issuer=issuer.get("organizationName") or issuer.get("commonName"),
         not_before=_cert_time(cert.get("notBefore")),
         not_after=_cert_time(cert.get("notAfter")),
-        names=names[:20],
+        names=names[:100],
+        serial=text_of(cert.get("serialNumber"), 80),
+        subject=text_of(_rdns(cert.get("subject")).get("commonName"), 200),
     )
 
 
@@ -310,7 +429,10 @@ def fetch_tls(domain: str, timeout: float) -> TlsInfo:
         with socket.create_connection((public[0], 443), timeout=timeout) as sock:
             try:
                 with context.wrap_socket(sock, server_hostname=domain) as tls:
-                    return parse_peer_cert(tls.getpeercert() or {})
+                    info = parse_peer_cert(tls.getpeercert() or {})
+                    der = tls.getpeercert(binary_form=True)
+                    info.fingerprint = hashlib.sha256(der).hexdigest() if der else None
+                    return info
             except ssl.SSLCertVerificationError as exc:
                 message = exc.verify_message or str(exc)
                 return TlsInfo(error=message, expired="expired" in message.lower())
@@ -380,7 +502,53 @@ def web_result(entity: Entity, domain: str, res: Fetched | None, tls: TlsInfo | 
         if tls.not_after:
             times.append(TimePoint("TLS certificate expires", tls.not_after))
     out.annotate(entity, props=props, findings=findings, times=times, url=url)
+    if tls is not None:
+        out.note = link_served_certificate(out, entity, domain, tls)
     return out
+
+
+def link_served_certificate(out: Result, entity: Entity, domain: str, tls: TlsInfo) -> str | None:
+    """The certificate the site serves, and the names on it as pivots (CONTRACTS_2_1.md).
+    Returns a note when the certificate is shared and its other sites are not linked."""
+    serial = serial_value(tls.serial)
+    if not serial or tls.error:
+        return None
+    names: list[str] = []
+    for raw in tls.names:
+        name = san_name(raw)
+        if name and name not in names:
+            names.append(name)
+    cert = out.link(
+        entity,
+        certificate_entity(
+            serial=serial,
+            common_name=tls.subject,
+            issuer=tls.issuer,
+            names=names,
+            valid_from=tls.not_before,
+            valid_until=tls.not_after,
+            fingerprint=tls.fingerprint,
+            log="Served by the site",
+            method="TLS certificate the site served",
+        ),
+        "certificate",
+    )
+    apex = registrable_domain(domain)
+    outside = [n for n in names if not within(n, apex)]
+    shared = len(outside) > SHARED_CERTIFICATE
+    for name in [n for n in names if n != domain and not (shared and n in outside)][:MAX_LIVE_SANS]:
+        out.link(
+            cert,
+            Entity(
+                type="domain",
+                value=name,
+                label=name,
+                confidence="confirmed" if within(name, apex) else "likely",
+                method="name on the site's TLS certificate",
+            ),
+            "names",
+        )
+    return shared_certificate_note([cert.label], outside) if shared else None
 
 
 @register(
@@ -395,7 +563,7 @@ async def website(entity: Entity, ctx: Ctx) -> Result:
     domain = require_domain(entity)
 
     async def page() -> Fetched:
-        return await ctx.net.get(f"https://{domain}/", headers={"Accept": HTML_ACCEPT})
+        return await homepage(ctx, domain)  # shared with the technology and favicon sources
 
     async def certificate() -> TlsInfo | None:
         if ctx.net.proxied:
@@ -419,7 +587,7 @@ async def website(entity: Entity, ctx: Ctx) -> Result:
     if res is None and tls is None:
         raise SourceError(notes[0] if notes else f"Could not reach https://{domain}/")
     out = web_result(entity, domain, res, tls)
-    out.note = "; ".join(notes) or None
+    out.note = "; ".join([*notes, *([out.note] if out.note else [])]) or None
     return out
 
 

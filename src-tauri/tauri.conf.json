@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Vantage",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "identifier": "io.drv0id.vantage",
   "build": {
     "frontendDist": "../dist",
@@ -88,6 +88,11 @@
         "installerHooks": "windows/hooks.nsh",
         "startMenuFolder": "Vantage",
         "displayLanguageSelector": false
+      }
+    },
+    "linux": {
+      "rpm": {
+        "postRemoveScript": "linux/rpm-postun.sh"
       }
     }
   }

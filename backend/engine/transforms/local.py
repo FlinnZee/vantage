@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from ..registry import Ctx, Result, SourceError, register
 from ..types import Entity, TimePoint
+from .people_email import without_domain
 
 # ---------------------------------------------------------------- discord snowflakes
 DISCORD_EPOCH_MS = 1420070400000  # 2015-01-01T00:00:00Z
@@ -114,7 +115,10 @@ def permutations(full_name: str) -> list[str]:
 
 
 def _full_name(entity: Entity) -> str:
-    return entity.value if entity.type == "name" else entity.label
+    if entity.type != "name":
+        return entity.label
+    # "Ada Quill example.com" is a name typed with its company's domain (for email patterns)
+    return without_domain(entity.value)
 
 
 def _has_full_name(entity: Entity) -> bool:

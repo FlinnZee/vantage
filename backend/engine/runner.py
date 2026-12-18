@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import time
 import uuid
@@ -21,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .net import BadResponse, FetchError
-from .registry import Ctx, Result, SourceError, SourceLimited, SourceSkipped, Transform
+from .registry import Ctx, Result, RunSlot, RunSlots, SourceError, SourceLimited, SourceSkipped, Transform
 from .resolver import DnsError
 from .types import CONFIDENCE_RANK, Edge, Entity
 
@@ -131,7 +132,7 @@ class Run:
         self._truncated = False
         self._task: asyncio.Task[None] | None = None
         self._cancelled = False
-        self._slots: asyncio.Semaphore | None = None
+        self._slots: RunSlots | None = None
         self._ctx: Ctx | None = None
         self._started = 0.0
         if root.depth is None:
@@ -180,7 +181,7 @@ class Run:
     # ------------------------------------------------------------ engine
     async def _execute(self) -> None:
         self._started = time.monotonic()
-        self._slots = asyncio.Semaphore(max(1, self.config.parallel))
+        self._slots = RunSlots(self.config.parallel)
         try:
             plan = self._root_plan()
             self._emit(
@@ -251,7 +252,11 @@ class Run:
                 return
             if self._per_hop[hop] >= self.config.frontier_caps.get(hop, 0):
                 return
-        candidates = plan if plan is not None else [t for t in self._transforms if t.applies_to(entity)]
+        if plan is not None:
+            candidates = plan
+        else:
+            # a root_only source runs on the entity the person asked about, never on what a run finds
+            candidates = [t for t in self._transforms if t.applies_to(entity) and not (hop > 0 and t.root_only)]
         runnable = [t for t in candidates if (t.id, entity.id) not in self._ran]
         if not runnable:
             return
@@ -272,17 +277,21 @@ class Run:
 
     async def _invoke(self, t: Transform, entity: Entity) -> _Outcome:
         assert self._slots is not None and self._ctx is not None
-        async with self._slots:
+        # the source can give its slot back while it waits on a rate gate (Ctx.idle)
+        slot = RunSlot(self._slots)
+        await slot.take()
+        try:
             self._emit_source(t, entity, "running")
             started = time.monotonic()
             budget = max(MIN_BUDGET, t.budget * self.config.timeout)
+            ctx = dataclasses.replace(self._ctx, slot=slot)
 
             def outcome(result: Result | None, state: str, error: str | None = None) -> _Outcome:
                 ms = int((time.monotonic() - started) * 1000)
                 return _Outcome(t, entity, result, state, ms, error)
 
             try:
-                result = await asyncio.wait_for(t.run(entity, self._ctx), timeout=budget)
+                result = await asyncio.wait_for(t.run(entity, ctx), timeout=budget)
             except SourceLimited as exc:
                 return outcome(None, "limited", str(exc) or "Rate limited, try again later")
             except SourceSkipped as exc:
@@ -299,6 +308,8 @@ class Run:
                 log.exception("transform %s failed on %s", t.id, entity.id)
                 return outcome(None, "error", f"Unexpected error ({exc.__class__.__name__})")
             return outcome(result if result is not None else Result(), "done")
+        finally:
+            slot.give()
 
     def _absorb(self, o: _Outcome) -> None:
         self._sources_used.add(o.transform.id)

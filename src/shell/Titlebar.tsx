@@ -5,6 +5,7 @@ import { isTauri } from "../engine/api";
 import { flushBeforeClose, useApp } from "../store/app";
 import { cn } from "../lib/cn";
 import { IconButton, Kbd } from "../ui/controls";
+import { TorChip } from "./TorChip";
 
 const MOD = navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl";
 
@@ -35,7 +36,7 @@ export function Titlebar() {
     <header data-tauri-drag-region className="relative z-30 flex h-[var(--titlebar-h)] flex-none items-center gap-2 pl-3 pr-0">
       <div className="flex items-center gap-2" data-tauri-drag-region>
         <LogoMark size={20} idle={status !== "online"} className="text-ink" />
-        <IconButton icon={SidebarSimple} label={railOpen ? "Hide cases" : "Show cases"} hint={`${MOD} B`} size={26} onClick={toggleRail} />
+        <IconButton icon={SidebarSimple} label={railOpen ? "Hide cases" : "Show cases"} hint={`${MOD} B`} size={26} tipSide="right" onClick={toggleRail} />
       </div>
 
       <nav className="flex min-w-0 items-center gap-1.5 text-body" data-tauri-drag-region aria-label="Breadcrumb">
@@ -85,8 +86,9 @@ export function Titlebar() {
         <Kbd>{MOD} K</Kbd>
       </button>
 
+      <TorChip />
       <div className="h-full w-6" data-tauri-drag-region />
-      <IconButton icon={GearSix} label="Settings" hint={`${MOD} ,`} size={28} onClick={() => setSettings(true)} />
+      <IconButton icon={GearSix} label="Settings" hint={`${MOD} ,`} size={28} tipSide="left" onClick={() => setSettings(true)} />
       <WindowControls />
     </header>
   );

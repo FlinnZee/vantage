@@ -2,18 +2,24 @@
 breach index and the disposable-domain check."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 import re
+import time
+import weakref
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 from ..hosts import host_of, http_url, registrable_domain
-from ..net import BadResponse, FetchError
+from ..net import BadResponse, FetchError, Net
 from ..registry import Ctx, Result, SourceError, SourceLimited, register
 from ..resolver import DnsError
 from ..types import Entity, TimePoint
 from ._util import DATA_DIR, dig, fetch_json, finding, iso_time, read_json, text_of
+
+log = logging.getLogger("vantage.email")
 
 FREEMAIL = frozenset(
     """
@@ -428,6 +434,12 @@ class Breach:
     domain: str | None = None
     industry: str | None = None
     verified: str | None = None
+    # from XposedOrNot's breach catalogue (see BreachCatalogue)
+    breached: str | None = None  # the day it happened, YYYY-MM-DD
+    added: str | None = None  # when XposedOrNot added it
+    about: str | None = None
+    passwords: str | None = None  # how the passwords were stored, in plain words
+    sensitive: bool = False
 
 
 def parse_analytics(data: Any) -> list[Breach] | None:
@@ -458,6 +470,7 @@ def parse_analytics(data: Any) -> list[Breach] | None:
                 domain=text_of(row.get("domain"), 120),
                 industry=text_of(row.get("industry"), 80),
                 verified=text_of(row.get("verified"), 10),
+                passwords=_PASSWORD_RISK.get(str(row.get("password_risk") or "").lower().replace(" ", "")),
             )
         )
     return out
@@ -475,7 +488,8 @@ def parse_check_email(data: Any) -> list[Breach]:
 def breach_entity(b: Breach) -> Entity:
     passwords = any("password" in c for c in b.exposed)
     severity = "high" if passwords or not b.exposed else "medium"
-    value = f"{b.name} ({b.year[:4]})" if b.year else b.name
+    when = b.breached or b.year
+    value = f"{b.name} ({when[:4]})" if when else b.name
     return Entity(
         type="breach",
         value=b.name,
@@ -486,22 +500,193 @@ def breach_entity(b: Breach) -> Entity:
             "domain": b.domain,
             "industry": b.industry,
             "verified": b.verified,
+            "breached": b.breached,
+            "added": b.added,
+            "passwords": b.passwords,
+            "sensitive": "yes" if b.sensitive else None,
+            "about": b.about,
         },
         findings=[finding("Breached in", value, severity, "XposedOrNot")],
         confidence="confirmed",
         method="breach index",
-        times=[TimePoint(f"{b.name} breach", b.year)] if b.year else [],
+        times=[TimePoint(f"{b.name} breach", when)] if when else [],
     )
 
 
-async def _breaches(ctx: Ctx, email: str) -> list[Breach]:
+# ---------------------------------------------------------------- breach catalogue
+# XposedOrNot's list of every breach it knows, with the day each one happened, when it was
+# added, what kind of data leaked and how passwords were stored. It is one download for
+# all addresses, kept for a day; it never holds anyone's data, only facts about breaches.
+XON_CATALOGUE = f"{XON}/breaches"
+CATALOGUE_TTL = 24 * 3600.0
+CATALOGUE_RETRY = 15 * 60.0  # after a failed download, how long to go without
+CATALOGUE_MAX_BYTES = 8 * 1024 * 1024
+_PASSWORD_RISK = {
+    "plaintext": "stored in plain text",
+    "easytocrack": "weakly hashed, easy to crack",
+    "hardtocrack": "strongly hashed, hard to crack",
+}
+
+
+@dataclass(frozen=True)
+class BreachDetails:
+    breached: str | None
+    added: str | None
+    exposed: tuple[str, ...]
+    records: int | None
+    domain: str | None
+    industry: str | None
+    verified: str | None
+    about: str | None
+    passwords: str | None
+    sensitive: bool
+
+
+def _yes_no(value: Any) -> str | None:
+    """"Yes" or "No" (the analytics answer's own words) for a boolean or a yes/no/true/false string."""
+    text = str(value).strip().lower() if isinstance(value, (bool, str)) else ""
+    return {"true": "Yes", "yes": "Yes", "false": "No", "no": "No"}.get(text)
+
+
+def _day(value: Any) -> str | None:
+    at = iso_time(text_of(value, 40))
+    return at[:10] if at and len(at) >= 10 else at
+
+
+def parse_catalogue(data: Any) -> dict[str, BreachDetails] | None:
+    """Breach name (lowercased) -> details, from /v1/breaches; None when the answer is not the catalogue."""
+    rows = data.get("exposedBreaches") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    out: dict[str, BreachDetails] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = text_of(row.get("breachID"), 120)
+        if not name:
+            continue
+        exposed = row.get("exposedData")
+        if isinstance(exposed, str):
+            exposed = _DATA_CLASS_SPLIT.split(exposed)
+        classes = tuple(c.strip().lower() for c in exposed if isinstance(c, str) and c.strip()) if isinstance(exposed, list) else ()
+        records = row.get("exposedRecords")
+        risk = str(row.get("passwordRisk") or "").lower().replace(" ", "").replace("_", "")
+        out[name.lower()] = BreachDetails(
+            breached=_day(row.get("breachedDate")),
+            added=_day(row.get("addedDate")),
+            exposed=classes,
+            records=records if isinstance(records, int) and not isinstance(records, bool) and records > 0 else None,
+            domain=text_of(row.get("domain"), 120),
+            industry=text_of(row.get("industry"), 80),
+            verified=_yes_no(row.get("verified")),
+            about=text_of(row.get("exposureDescription"), 300),
+            passwords=_PASSWORD_RISK.get(risk),
+            sensitive=row.get("sensitive") is True,
+        )
+    return out
+
+
+class BreachCatalogue:
+    """The catalogue, fetched at most once a day for every run; lookups running at the same time
+    share one download.
+
+    A download goes through the Net of the run that started it. When XposedOrNot answers with
+    something unusable, nobody asks again for CATALOGUE_RETRY. When no answer came at all (the
+    network failed, or the run that started the download ended and closed its connections),
+    only that run stops asking: the other runs waiting on it try once with their own Net.
+    """
+
+    def __init__(self) -> None:
+        self.entries: dict[str, BreachDetails] = {}
+        self.fetched_at: float | None = None
+        self.failed_at: float | None = None
+        self._pending: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Task[None]] = weakref.WeakKeyDictionary()
+        self._unanswered: weakref.WeakSet[Net] = weakref.WeakSet()  # runs whose download got no answer
+
+    def fresh(self) -> bool:
+        return self.fetched_at is not None and time.monotonic() - self.fetched_at < CATALOGUE_TTL
+
+    def resting(self, net: Net | None = None) -> bool:
+        if self.failed_at is not None and time.monotonic() - self.failed_at < CATALOGUE_RETRY:
+            return True
+        return net is not None and net in self._unanswered
+
+    def clear(self) -> None:
+        self.entries = {}
+        self.fetched_at = None
+        self.failed_at = None
+        self._pending = weakref.WeakKeyDictionary()
+        self._unanswered = weakref.WeakSet()
+
+    async def get(self, ctx: Ctx) -> dict[str, BreachDetails] | None:
+        """The catalogue, or None when it cannot be had right now."""
+        loop = asyncio.get_running_loop()
+        for _ in range(2):  # another run's download, then at most one of this run's own
+            if self.fresh():
+                return self.entries
+            if self.resting(ctx.net):
+                return None
+            task = self._pending.get(loop)
+            if task is None or task.done():
+                task = loop.create_task(self._download(ctx.net))
+                self._pending[loop] = task
+            # shielded: a lookup that is cancelled does not cancel the download others wait for
+            await asyncio.shield(task)
+        return self.entries if self.fresh() else None
+
+    async def _download(self, net: Net) -> None:
+        answered = True
+        try:
+            res = await net.get(XON_CATALOGUE, headers={"Accept": "application/json"}, max_bytes=CATALOGUE_MAX_BYTES)
+            parsed = parse_catalogue(res.json()) if res.ok else None
+        except asyncio.CancelledError:
+            raise
+        except BadResponse:
+            parsed = None
+        except Exception as exc:  # the network failed, or the run that started it ended
+            if not isinstance(exc, FetchError):
+                log.info("breach catalogue download stopped: %r", exc)
+            parsed, answered = None, False
+        if parsed:
+            self.entries = parsed
+            self.fetched_at = time.monotonic()
+            self.failed_at = None
+        elif answered:
+            self.failed_at = time.monotonic()
+        else:
+            self._unanswered.add(net)
+
+
+BREACH_CATALOGUE = BreachCatalogue()
+
+
+def add_details(breaches: list[Breach], catalogue: dict[str, BreachDetails]) -> None:
+    """Fill in what the catalogue knows; what the address's own answer said is kept."""
+    for b in breaches:
+        d = catalogue.get(b.name.lower())
+        if d is None:
+            continue
+        b.breached = d.breached
+        b.added = d.added
+        b.about = d.about
+        b.passwords = d.passwords or b.passwords
+        b.sensitive = d.sensitive
+        b.exposed = b.exposed or list(d.exposed)
+        b.records = b.records or d.records
+        b.domain = b.domain or d.domain
+        b.industry = b.industry or d.industry
+        b.verified = b.verified or d.verified
+
+
+async def _breaches(ctx: Ctx, email: str) -> tuple[list[Breach], dict[str, BreachDetails] | None]:
+    """The address's breaches, and the catalogue when it was wanted and could be had."""
     try:
         res = await ctx.net.get(f"{XON}/breach-analytics", params={"email": email}, headers={"Accept": "application/json"})
     except FetchError:
         res = None
     if res is not None:
         if res.status == 404:
-            return []
+            return [], None
         if res.status == 429:
             raise SourceLimited("XposedOrNot is rate limiting this machine; try again later")
         if res.ok:
@@ -510,22 +695,30 @@ async def _breaches(ctx: Ctx, email: str) -> list[Breach]:
             except BadResponse:
                 parsed = None
             if parsed is not None:
-                return parsed
-    # the analytics endpoint failed or changed shape; the plain check still lists breach names
+                return parsed, (await BREACH_CATALOGUE.get(ctx) if parsed else None)
+    # the analytics endpoint failed or changed shape; the plain check still lists breach
+    # names, and the catalogue (asked first, so the address is the last thing sent) adds the rest
+    catalogue = await BREACH_CATALOGUE.get(ctx)
     data = await fetch_json(ctx, f"{XON}/check-email/{quote(email, safe='@')}", "XposedOrNot")
-    return parse_check_email(data) if data is not None else []
+    return (parse_check_email(data) if data is not None else []), catalogue
 
 
 @register(
     "xposedornot",
     "XposedOrNot breaches",
     {"email"},
-    "Known data breaches that included this address (breach names and what kind of data leaked, never the data)",
+    "Known data breaches that included this address: when each happened and what kind of data leaked, never the data",
 )
 async def xposedornot(entity: Entity, ctx: Ctx) -> Result:
     split_email(entity.value)
-    breaches = await _breaches(ctx, entity.value.strip().lower())
+    breaches, catalogue = await _breaches(ctx, entity.value.strip().lower())
     out = Result()
+    if not breaches:
+        return out
+    if catalogue is not None:
+        add_details(breaches, catalogue)
+    else:
+        out.note = "Breach dates and details could not be loaded from XposedOrNot's catalogue this time"
     for b in breaches[:40]:
         out.link(entity, breach_entity(b), "breached in")
     return out

@@ -6,12 +6,12 @@
 // The same font files the app already ships; they are read and embedded at export time.
 import monaSansUrl from "@fontsource-variable/mona-sans/files/mona-sans-latin-standard-normal.woff2?url";
 import martianMonoUrl from "@fontsource-variable/martian-mono/files/martian-mono-latin-standard-normal.woff2?url";
-import type { CaseDoc, Entity, EntityType } from "../engine/types";
-import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, topSeverity } from "../lib/entity";
+import type { CaseDoc, Entity } from "../engine/types";
+import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, isIdentType, topSeverity } from "../lib/entity";
+import { isManual, type Case } from "../store/merge";
 import { APP_VERSION } from "../version";
 import { SEVERITY_ORDER, caseFacts, summarySentences, type CaseFacts } from "./summary";
 
-const IDENT_TYPES = new Set<EntityType>(["email", "username", "phone", "domain", "url", "ip", "crypto", "wallet", "discord"]);
 
 export function esc(v: unknown): string {
   return String(v ?? "")
@@ -51,7 +51,7 @@ function stamp(t: number): string {
 }
 
 function isIdent(e: Entity, text: string): boolean {
-  return IDENT_TYPES.has(e.type) && text.trim().toLowerCase() === e.value.trim().toLowerCase();
+  return isIdentType(e.type) && text.trim().toLowerCase() === e.value.trim().toLowerCase();
 }
 
 const LOGO = `<svg class="mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><g stroke="currentColor" stroke-width="2.1" fill="none"><line x1="8.6" y1="9.4" x2="15.1" y2="20.6"/><line x1="23.4" y1="9.4" x2="16.9" y2="20.6"/><rect x="5.4" y="5.4" width="6.2" height="6.2" rx="1.3" class="hollow" stroke-width="1.8"/><rect x="20.4" y="5.4" width="6.2" height="6.2" rx="1.3" class="hollow" stroke-width="1.8"/></g><rect x="12.2" y="19.2" width="7.6" height="7.6" rx="1.8" class="lit"/></svg>`;
@@ -121,7 +121,7 @@ function boardSvg(doc: CaseDoc, x: CaseFacts): string {
     const a = at.get(ed.source);
     const b = at.get(ed.target);
     if (!a || !b) continue;
-    lines.push(`<line class="e" x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/>`);
+    lines.push(`<line class="${isManual(ed) ? "e hand" : "e"}" x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"/>`);
   }
   const nodes: string[] = [];
   for (const e of x.entities) {
@@ -130,6 +130,10 @@ function boardSvg(doc: CaseDoc, x: CaseFacts): string {
     const sev = topSeverity(e);
     const cls = e.seed ? "n seed" : sev && sev !== "info" && sev !== "low" ? `n sev-${sev}` : "n";
     const size = e.seed ? 22 : 15;
+    if ((doc as Case).targets?.includes(e.id)) {
+      const r = size / 2 + 5;
+      nodes.push(`<rect class="tg" x="${(p.x - r).toFixed(1)}" y="${(p.y - r).toFixed(1)}" width="${2 * r}" height="${2 * r}" rx="${e.seed ? 9 : 7}"/>`);
+    }
     nodes.push(
       `<rect class="${cls}" x="${(p.x - size / 2).toFixed(1)}" y="${(p.y - size / 2).toFixed(1)}" width="${size}" height="${size}" rx="${e.seed ? 6 : 4}"><title>${esc(e.label)}</title></rect>`,
     );
@@ -157,6 +161,7 @@ function cover(x: CaseFacts, exportedAt: number): string {
   <div class="brand">${LOGO}<span>Vantage</span>${doc.demo ? '<span class="tag">Demo case</span>' : ""}</div>
   <h1>${esc(doc.name)}</h1>
   ${seed ? `<p class="seed"><span class="tile">${esc(TYPE_META[seed.type].one)}</span>Started from <span class="ident">${esc(seed.value)}</span></p>` : ""}
+  ${targetsLine(doc as Case)}
   <div class="stats">${stats
     .map(([n, l], i) => `<div class="stat${i === 1 && serious ? " alarm" : ""}"><b>${n}</b><span>${esc(l)}</span></div>`)
     .join("")}</div>
@@ -166,6 +171,21 @@ function cover(x: CaseFacts, exportedAt: number): string {
     <div><dt>Prepared with</dt><dd>Vantage ${esc(APP_VERSION)}</dd></div>
   </dl>
 </header>`;
+}
+
+function targetsLine(doc: Case): string {
+  const list = (doc.targets ?? []).map((id) => doc.entities[id]).filter(Boolean);
+  if (!list.length) return "";
+  return `<p class="targets">Marked as ${list.length === 1 ? "the target" : "targets"}: ${list
+    .map((e) => `<span class="${isIdent(e, e.label) ? "ident" : ""}">${esc(e.label)}</span>`)
+    .join(", ")}</p>`;
+}
+
+function marksOf(doc: Case, e: Entity): string {
+  const tags = doc.tags?.[e.id] ?? [];
+  const target = doc.targets?.includes(e.id);
+  if (!tags.length && !target) return "";
+  return `<span class="marks">${target ? '<span class="tag">Target</span>' : ""}${tags.map((t) => `<span class="tag grey">${esc(t)}</span>`).join("")}</span>`;
 }
 
 function findingsSection(x: CaseFacts): string {
@@ -200,7 +220,7 @@ function entitiesSection(x: CaseFacts): string {
           const sameValue = e.label.trim().toLowerCase() === e.value.trim().toLowerCase();
           const sev = topSeverity(e);
           return `<tr${e.seed ? ' class="is-seed"' : ""}>
-      <td class="res">${sev && sev !== "info" ? `<i class="sq sev-${sev}" title="${esc(SEVERITY_LABEL[sev])} finding"></i>` : ""}<span class="${isIdent(e, e.label) ? "ident" : ""}">${esc(e.label)}</span>${e.seed ? '<span class="tag">Seed</span>' : ""}${
+      <td class="res">${sev && sev !== "info" ? `<i class="sq sev-${sev}" title="${esc(SEVERITY_LABEL[sev])} finding"></i>` : ""}<span class="${isIdent(e, e.label) ? "ident" : ""}">${esc(e.label)}</span>${e.seed ? '<span class="tag">Seed</span>' : ""}${marksOf(x.doc as Case, e)}${
         sameValue ? "" : `<small class="ident">${esc(e.value)}</small>`
       }</td>
       <td class="conf">${e.confidence && CONFIDENCE_META[e.confidence] ? `<span class="conf-${e.confidence}">${esc(CONFIDENCE_META[e.confidence].label)}</span>` : ""}${e.method ? `<small>${esc(e.method)}</small>` : ""}</td>
@@ -246,6 +266,39 @@ function placesSection(x: CaseFacts): string {
     })
     .join("");
   return `<section><h2>Places<span class="count">${x.places.length}</span></h2><table class="places"><tbody>${rows}</tbody></table></section>`;
+}
+
+function handLinksSection(doc: Case): string {
+  const hand = Object.values(doc.edges).filter((ed) => isManual(ed) && doc.entities[ed.source] && doc.entities[ed.target]);
+  if (!hand.length) return "";
+  const rows = hand
+    .map((ed) => {
+      const a = doc.entities[ed.source];
+      const b = doc.entities[ed.target];
+      const label = ed.label && ed.label !== "linked by hand" ? ed.label : "";
+      return `<tr><td><span class="${isIdent(a, a.label) ? "ident" : ""}">${esc(a.label)}</span></td><td class="rel">${esc(label)}</td><td><span class="${isIdent(b, b.label) ? "ident" : ""}">${esc(b.label)}</span></td></tr>`;
+    })
+    .join("");
+  return `<section><h2>Linked by hand<span class="count">${hand.length}</span></h2><p class="quiet">Links the investigator drew between results. No source reported them.</p><table class="hand"><tbody>${rows}</tbody></table></section>`;
+}
+
+const PHOTO_ROWS = ["Camera", "Lens", "Taken", "GPS", "Serial", "Owner", "Author", "Software", "Edited with", "Modified"];
+
+function photosSection(doc: Case): string {
+  const photos = Object.values(doc.images).sort((a, b) => a.createdAt - b.createdAt);
+  if (!photos.length) return "";
+  const cards = photos
+    .map((img) => {
+      const rows = PHOTO_ROWS.filter((k) => img.exif?.[k])
+        .map((k) => `<div><dt>${esc(k)}</dt><dd class="${k === "GPS" || k === "Serial" ? "ident" : ""}">${esc(img.exif![k])}</dd></div>`)
+        .join("");
+      const thumb = img.thumb.startsWith("data:image/") ? `<img src="${esc(img.thumb)}" alt="${esc(img.name)}">` : "";
+      return `<figure class="photo">${thumb}<figcaption><strong>${esc(img.name)}</strong>${rows ? `<dl>${rows}</dl>` : '<p class="quiet">No camera or GPS details in the file.</p>'}${
+        img.sha256 ? `<small class="ident">SHA-256 ${esc(img.sha256)}</small>` : ""
+      }</figcaption></figure>`;
+    })
+    .join("");
+  return `<section><h2>Photos<span class="count">${photos.length}</span></h2><p class="quiet">Read on the investigator's machine. Only a small preview of each photo is kept in the case.</p><div class="photos">${cards}</div></section>`;
 }
 
 function notesSection(doc: CaseDoc): string {
@@ -294,7 +347,7 @@ async function dataUrl(url: string): Promise<string> {
 }
 
 /** The @font-face rules with the fonts inlined. Without them the report falls back to system fonts, which is fine. */
-function embeddedFonts(): Promise<string> {
+export function embeddedFonts(): Promise<string> {
   fontCss ??= Promise.all([dataUrl(monaSansUrl), dataUrl(martianMonoUrl)])
     .then(
       ([mona, martian]) =>
@@ -355,6 +408,19 @@ tr{break-inside:avoid}
 .conf-confirmed{color:var(--mint)}.conf-likely{color:var(--ink-2)}.conf-unverified{color:var(--ink-3)}
 .board{display:block;width:100%;height:auto;margin-top:4px;border:1px solid var(--wire);border-radius:18px;background:var(--slab);background-image:radial-gradient(circle,#232323 1px,transparent 1.3px);background-size:18px 18px}
 .board .e{stroke:var(--wire-hi);stroke-width:1}
+.board .e.hand{stroke-dasharray:4 3}
+.board .tg{fill:none;stroke:var(--mint);stroke-width:1;stroke-dasharray:3 2;opacity:.7}
+.targets{margin:12px 0 0;color:var(--ink-2);font-size:14px}
+.marks{display:inline}
+.tag.grey{border-color:var(--wire-hi);color:var(--ink-2)}
+.hand td{font-size:13.5px}.hand .rel{color:var(--ink-2);width:34%}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.photo{margin:0;border:1px solid var(--wire);border-radius:13px;background:var(--plate);overflow:hidden;break-inside:avoid}
+.photo img{display:block;width:100%;max-height:220px;object-fit:cover;background:var(--ground)}
+.photo figcaption{padding:12px 14px}
+.photo dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12.5px}
+.photo dl div{display:contents}.photo dt{color:var(--ink-3)}.photo dd{margin:0;word-break:break-word}
+.photo small{margin-top:8px;word-break:break-all}
 .board .n{fill:#202020;stroke:#4a4a4a;stroke-width:1}
 .board .n.seed{fill:rgba(197,253,218,.14);stroke:var(--mint);stroke-width:1.5}
 .board .n.sev-critical{fill:rgba(255,107,98,.12);stroke:var(--critical)}.board .n.sev-high{fill:rgba(255,154,87,.12);stroke:var(--high)}.board .n.sev-medium{fill:rgba(233,205,104,.1);stroke:var(--medium)}
@@ -394,6 +460,7 @@ footer p{margin:0;max-width:62ch}
   .board .n.seed{fill:#e3f5ea}
   .board .lbl{fill:#444}
   .board .lbl.seed{fill:#1f7a45}
+  .photo{background:#fafafa}
   .appendix{break-before:page}
   blockquote{background:#fafafa}
 }
@@ -412,8 +479,10 @@ export async function buildReportHtml(doc: CaseDoc): Promise<string> {
       ? `<section><h2>Board</h2>${board}<p class="caption">How the results connect, as laid out on the board when this report was made. Lit squares carry findings; the ringed one is where the search started.</p></section>`
       : "",
     entitiesSection(x),
+    handLinksSection(doc as Case),
     timelineSection(x),
     placesSection(x),
+    photosSection(doc as Case),
     notesSection(doc),
     activitySection(doc),
   ].join("\n");

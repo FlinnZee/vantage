@@ -166,14 +166,40 @@ def from_stored(data: Any, known_sources: Iterable[str]) -> Settings:
     return merged
 
 
-class SettingsStore:
-    """Holds the live settings and writes them to <data dir>/settings.json when one is configured."""
+# Kept in settings.json next to the settings but not part of BackendSettings: the active
+# sources whose off-by-default has already been applied, so one the person turned on stays
+# on, and one that arrives in a later version still starts off.
+ACTIVE_SEEN_KEY = "active_seen"
 
-    def __init__(self, data_dir: Path | None, known_sources: Iterable[str]):
+
+def with_active_defaults(
+    settings: Settings, active: Iterable[str], seen: Iterable[str]
+) -> tuple[Settings, tuple[str, ...]]:
+    """Switch off every active source not seen before. Returns the settings and the new seen list."""
+    seen_list = list(dict.fromkeys(seen))
+    fresh = [a for a in dict.fromkeys(active) if a not in seen_list]
+    if not fresh:
+        return settings, tuple(seen_list)
+    disabled = tuple(dict.fromkeys([*settings.disabled_sources, *fresh]))
+    return replace(settings, disabled_sources=disabled), tuple([*seen_list, *fresh])
+
+
+class SettingsStore:
+    """Holds the live settings and writes them to <data dir>/settings.json when one is configured.
+
+    active_sources are the ids of sources that start switched off (in disabled_sources) until
+    the person turns them on: those that touch the target directly and those that spend paid
+    API credits. Each is switched off once; the person's choice sticks after that.
+    """
+
+    def __init__(self, data_dir: Path | None, known_sources: Iterable[str], active_sources: Iterable[str] = ()):
         self._path = data_dir / "settings.json" if data_dir else None
         self._known = list(known_sources)
         self._lock = threading.Lock()
-        self._current = self._load()
+        stored, seen = self._load()
+        active = [a for a in active_sources if a in self._known]
+        # sources that no longer exist drop out of the seen list, like they do from disabled_sources
+        self._current, self._seen = with_active_defaults(stored, active, [s for s in seen if s in self._known])
 
     @property
     def current(self) -> Settings:
@@ -190,21 +216,27 @@ class SettingsStore:
             self._current = updated
             return updated
 
-    def _load(self) -> Settings:
+    def _load(self) -> tuple[Settings, list[str]]:
         if not self._path or not self._path.is_file():
-            return Settings()
+            return Settings(), []
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             log.warning("settings file unreadable, using defaults: %s", exc)
-            return Settings()
-        return from_stored(data, self._known)
+            return Settings(), []
+        seen: list[str] = []
+        if isinstance(data, dict):
+            data = dict(data)
+            raw_seen = data.pop(ACTIVE_SEEN_KEY, [])
+            if isinstance(raw_seen, list):
+                seen = [v for v in raw_seen if isinstance(v, str)]
+        return from_stored(data, self._known), seen
 
     def _save(self, settings: Settings) -> None:
         if not self._path:
             return
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(settings.to_dict(), indent=2)
+        payload = json.dumps({**settings.to_dict(), ACTIVE_SEEN_KEY: list(self._seen)}, indent=2)
         # write to a sibling temp file and swap it in, so a crash never leaves half a file
         fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".json", dir=self._path.parent)
         try:

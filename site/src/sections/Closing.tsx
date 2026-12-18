@@ -224,7 +224,7 @@ export function Closing() {
               <h2 className="closing-h" id="download-title">
                 <Ln>Start with one thing you know.</Ln>
               </h2>
-              <p className="lead closing-lead rv-in">Vantage for Windows 10 and 11. Free and open source, with nothing to sign up for.</p>
+              <p className="lead closing-lead rv-in">Vantage for Windows 10 and 11, and for Linux. Free and open source, with nothing to sign up for.</p>
             </div>
             <div className="vp-node" ref={button} onPointerEnter={(e) => e.pointerType === "mouse" && signal()} onFocus={signal}>
               <DownloadButton size="xl" />
@@ -233,7 +233,7 @@ export function Closing() {
               View the source
             </a>
             <p className="small closing-small">
-              Download now opens the release page on GitHub, where the installer and the <span className="ident">.msi</span> are attached.
+              Download now opens the release page on GitHub, where the Windows installer, the <span className="ident">.msi</span> and the Linux packages are attached.
               {/* its own line, reserved whether or not GitHub answers, so nothing below it moves */}
               <span className="closing-release">{release ? releaseSentence(release) : ""}</span>
             </p>

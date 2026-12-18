@@ -202,6 +202,9 @@ function Hints() {
     <div>
       <HintRow keys={[MOD, "K"]}>Search for anything or run a command</HintRow>
       <HintRow keys={["E"]}>Expand the selected result</HintRow>
+      <HintRow keys={[MOD, "F"]}>Find on the board</HintRow>
+      <HintRow keys={["L"]}>Draw a link from the selected card</HintRow>
+      <HintRow keys={["H"]}>Hide the selected cards on the board</HintRow>
       <HintRow keys={["1–5"]}>Switch between the five views</HintRow>
       <HintRow keys={[MOD, "I"]}>Hide or show this panel</HintRow>
     </div>

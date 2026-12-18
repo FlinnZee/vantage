@@ -6,10 +6,11 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from .. import geo_offline
 from ..hosts import is_domain, public_ip
 from ..net import Fetched, FetchError
 from ..registry import Ctx, Result, SourceError, SourceLimited, SourceSkipped, register
-from ..types import Entity, GeoPoint
+from ..types import Entity, GeoPoint, asn_value
 from ._util import check_status, finding, read_json, text_of
 
 # ---------------------------------------------------------------- shared
@@ -172,6 +173,23 @@ def geo_result(entity: Entity, geo: IpGeo) -> Result:
             ),
             "network",
         )
+    asn = asn_value(geo.asn) if geo.asn else None
+    if asn:
+        # Only the number: the owner a geolocation service names is whoever holds this address
+        # block, not always the network's holder, and the board keeps the first label and
+        # props it gets, which would stop RIPEstat's answer from correcting it.
+        out.link(
+            entity,
+            Entity(
+                type="asn",
+                value=asn,
+                label=asn,
+                confidence="likely",
+                method=f"network that announces the address ({geo.source})",
+                url=f"https://stat.ripe.net/{asn}",
+            ),
+            "announced by",
+        )
     findings = []
     hosting = hosting_hint(geo.org, geo.isp)
     if hosting:
@@ -187,9 +205,19 @@ def geo_result(entity: Entity, geo: IpGeo) -> Result:
     return out
 
 
-@register("ip_geo", "IP geolocation", {"ip"}, "Approximate location and network owner (ASN) of the address")
+@register(
+    "ip_geo",
+    "IP geolocation",
+    {"ip"},
+    "Approximate location and network owner (ASN) of the address, from the offline IP database first",
+)
 async def ip_geo(entity: Entity, ctx: Ctx) -> Result:
     ip = require_public(entity)
+    # the offline database (DB-IP Lite) answers first, so the address only leaves this
+    # machine when the database does not know it
+    known = await geo_offline.find(ip)
+    if known is not None:
+        return geo_offline.offline_result(entity, known, hosting=hosting_hint)
     failures: list[_Unavailable] = []
     for url, parse, name in (
         (f"https://ipwho.is/{ip}", parse_ipwhois, "ipwho.is"),

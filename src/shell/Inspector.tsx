@@ -40,7 +40,7 @@ export function Inspector() {
                   ]}
                 />
               </div>
-              <IconButton icon={CaretDoubleRight} label="Hide panel" hint="Ctrl I" size={26} onClick={() => setInspector({ open: false })} />
+              <IconButton icon={CaretDoubleRight} label="Hide panel" hint="Ctrl I" size={26} tipSide="left" onClick={() => setInspector({ open: false })} />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <AnimatePresence mode="wait" initial={false}>

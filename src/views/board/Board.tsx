@@ -17,23 +17,32 @@ import {
   type OnSelectionChangeFunc,
   type Viewport,
 } from "@xyflow/react";
-import { ImageSquare } from "@phosphor-icons/react";
+import { FilePlus } from "@phosphor-icons/react";
 import { detectKind } from "../../lib/detect";
 import type { Entity } from "../../engine/types";
 import { SEVERITY_RANK } from "../../engine/types";
-import { canPivot, isAlarm, topSeverity } from "../../lib/entity";
+import { canPivot, isAlarm, topSeverity, useLeadTypes } from "../../lib/entity";
 import { useApp } from "../../store/app";
+import { isManual } from "../../store/merge";
+import { useKeys } from "../../settings/keys";
 import { promptAsk } from "../../ui/ask";
 import { ContextMenu, type MenuEntry } from "../../ui/overlays";
-import { entityMenu, imageMenu, noteMenu, paneMenu, removeFromCase, selectionMenu, copyText } from "./actions";
-import { clearFresh, markFresh, NO_LABELS, useBoardUI } from "./boardStore";
+import { entityMenu, imageMenu, linkMenu, noteMenu, paneMenu, removeFromCase, selectionMenu, copyText, finishLink, hideOnBoard } from "./actions";
+import { clearFresh, markFresh, NO_LABELS, openFind, startLinking, useBoardUI } from "./boardStore";
 import { Dock } from "./Dock";
 import { EntityNode, farLabelText, farTileSize } from "./EntityNode";
+import { FindBar } from "./FindBar";
+import { HiddenChip } from "./HiddenChip";
 import { ImageNode } from "./ImageNode";
 import { ALWAYS, placeLabels, sameLabels, type LabelItem } from "./labels";
 import { layoutMissing, type XY } from "./layout";
+import { dropGrid } from "./dropGrid";
+import { LinkDraft } from "./LinkDraft";
+import { MAX_FILE, readDroppedFile } from "./media/dropped";
+import { keepOriginal } from "./media/originals";
+import { findTwins, phashOfDataUrl } from "./media/phash";
 import { NoteNode, noteFarText } from "./NoteNode";
-import { isPhoto, readPhoto } from "./photos";
+import { isPhoto, readPhoto, UnreadablePhoto } from "./photos";
 import { SearchHub, type LaunchInfo } from "./SearchHub";
 import { SearchPill, type SearchPillHandle } from "./SearchPill";
 import { SelectionBar } from "./SelectionBar";
@@ -64,6 +73,7 @@ const springEase = (t: number) => 1 - Math.exp(-6.2 * t) * Math.cos(9.4 * t);
 const viewEase = (t: number) => 1 - Math.pow(1 - t, 4);
 
 const SIZE_GUESS: Record<string, [number, number]> = { entity: [220, 88], note: [236, 110], image: [216, 196] };
+const NO_TAGS: readonly string[] = Object.freeze([]);
 const LABEL_MS = 110;
 
 // the overview uses the same severity tint as the nodes, a shade darker so it does not shout
@@ -120,6 +130,25 @@ function clearSpotNear(at: XY, nodes: BoardNode[]): XY {
   return at;
 }
 
+/** "a, b and c" */
+function joinAnd(list: string[]): string {
+  return list.length < 2 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}
+
+/**
+ * Whether a source that looks files up by hash would run: one that needs no key, or one whose
+ * key is set. Only then does a dropped file get a hash node linked to it.
+ */
+async function hashSourceOn(): Promise<boolean> {
+  const takers = useApp.getState().backend.sources.filter((s) => s.enabled && s.accepts.includes("hash"));
+  if (takers.some((s) => !s.needs_key)) return true;
+  if (!takers.length) return false;
+  const keys = useKeys.getState();
+  if (keys.load.state !== "ready") await keys.refresh().catch(() => undefined);
+  const load = useKeys.getState().load;
+  return load.state === "ready" && takers.some((s) => load.data.keys.some((k) => k.name === s.needs_key && k.set === true));
+}
+
 function typing(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
@@ -153,6 +182,12 @@ interface Session {
   lastFit: number;
   /** the case had no entities the last time the board looked */
   empty: boolean;
+}
+
+// what the board was doing is forgotten once it is really left, a tick after its last unmount
+let pendingReset = 0;
+function resetBoardUI() {
+  useBoardUI.setState({ sel: null, multi: false, focus: null, runs: {}, drag: null, dragging: false, labels: NO_LABELS, linking: null });
 }
 
 function newSession(caseId: string): Session {
@@ -194,12 +229,20 @@ function BoardCanvas() {
   const images = useApp((s) => s.doc.images);
   const pinned = useApp((s) => s.doc.pinned);
   const seedId = useApp((s) => s.doc.seedId);
+  const hidden = useApp((s) => s.doc.hidden);
+  const tags = useApp((s) => s.doc.tags);
+  const targetIds = useApp((s) => s.doc.targets);
   const selectedId = useApp((s) => s.selectedId);
+  const selectedPhoto = useApp((s) => s.selectedPhoto);
   const fitTick = useApp((s) => s.fitTick);
   const runs = useApp((s) => s.runs);
   const reduceMotion = useApp((s) => s.prefs.reduceMotion);
   const autoLayout = useApp((s) => s.prefs.autoLayout);
   const focusMode = useBoardUI((s) => s.focusMode);
+  const hits = useBoardUI((s) => s.hits);
+  const linking = useBoardUI((s) => s.linking);
+  // 2.1 types count as leads once a source that takes them is on; the nodes are rebuilt when that changes
+  const leadTypes = useLeadTypes();
 
   const [nodes, setNodes] = useState<BoardNode[]>([]);
   // coming back to a case: start the very first frame where it was left
@@ -224,26 +267,32 @@ function BoardCanvas() {
   selectedRef.current = selectedId;
 
   const entityCount = useMemo(() => Object.keys(entities).length, [entities]);
+  const hiddenSet = useMemo(() => new Set((hidden ?? []).filter((id) => entities[id])), [hidden, entities]);
+  const shown = useCallback((id: string) => !!entities[id] && !hiddenSet.has(id), [entities, hiddenSet]);
 
   // ---------- edges ----------
   const edgeCache = useRef(new Map<string, WireEdgeT>());
   const edgeList = useMemo(() => {
     const cache = edgeCache.current;
     const next = new Map<string, WireEdgeT>();
-    const make = (id: string, source: string, target: string, label?: string) => {
+    const make = (id: string, source: string, target: string, label?: string, manual?: boolean) => {
       const prev = cache.get(id);
       const e: WireEdgeT =
-        prev && prev.source === source && prev.target === target && prev.data?.label === label
+        prev && prev.source === source && prev.target === target && prev.data?.label === label && prev.data?.manual === manual
           ? prev
-          : { id, source, target, type: "wire", data: { label }, selectable: false, focusable: false };
+          : { id, source, target, type: "wire", data: { label, manual }, selectable: false, focusable: false };
       next.set(id, e);
     };
-    // an imported case can carry links to things it no longer has; there is nothing to draw for those
-    for (const ed of Object.values(docEdges)) if (entities[ed.source] && entities[ed.target]) make(ed.id, ed.source, ed.target, ed.label);
-    for (const img of Object.values(images)) if (img.locationId && entities[img.locationId]) make(`${img.id}>${img.locationId}`, img.id, img.locationId, "GPS position");
+    // an imported case can carry links to things it no longer has; there is nothing to draw for those,
+    // nor for links to a card hidden on the board
+    for (const ed of Object.values(docEdges)) if (shown(ed.source) && shown(ed.target)) make(ed.id, ed.source, ed.target, ed.label, isManual(ed) || undefined);
+    for (const img of Object.values(images)) if (img.locationId && shown(img.locationId)) make(`${img.id}>${img.locationId}`, img.id, img.locationId, "GPS position");
     edgeCache.current = next;
     return [...next.values()];
-  }, [docEdges, images, entities]);
+  }, [docEdges, images, shown]);
+
+  // photos that show the same picture as another photo in the case
+  const twins = useMemo(() => findTwins(Object.values(images)), [images]);
 
   // ---------- motion: spawn and move tweens ----------
   const tick = useRef<(now: number) => void>(() => {});
@@ -307,8 +356,11 @@ function BoardCanvas() {
     [flushPositions]
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode unmounts and mounts again at once; that is not leaving the board, so a link
+    // started from another view just before must survive it
+    window.clearTimeout(pendingReset);
+    return () => {
       // reset the handles as well: StrictMode remounts with these same refs, and a stale
       // handle would make the next caller believe a frame or a save is still on its way
       cancelAnimationFrame(raf.current);
@@ -316,10 +368,9 @@ function BoardCanvas() {
       cancelAnimationFrame(zRaf.current);
       lastZ.current = "";
       flushPositions();
-      useBoardUI.setState({ sel: null, multi: false, focus: null, runs: {}, drag: null, dragging: false, labels: NO_LABELS });
-    },
-    [flushPositions]
-  );
+      pendingReset = window.setTimeout(resetBoardUI, 0);
+    };
+  }, [flushPositions]);
 
   // ---------- labels when zoomed out ----------
   const degree = useMemo(() => {
@@ -489,8 +540,10 @@ function BoardCanvas() {
     const first = !ses.initialized;
     const calm = first || reduceMotion;
     const prev = switched ? new Map<string, BoardNode>() : new Map(nodesRef.current.map((n) => [n.id, n]));
-    const outSet = new Set(edgeList.map((e) => e.source));
+    // a lead is something nothing has been found from yet, whether or not what was found is hidden
+    const outSet = new Set(Object.values(docEdges).map((e) => e.source));
     const pinSet = new Set(pinned);
+    const targetSet = new Set(targetIds ?? []);
     const current = (id: string): XY | undefined => prev.get(id)?.position;
     const heading = (id: string): XY | undefined => tweens.current.get(id)?.to ?? current(id);
 
@@ -593,17 +646,24 @@ function BoardCanvas() {
     const next: BoardNode[] = [];
     for (const e of Object.values(entities)) {
       const id = e.id;
+      // hidden cards keep their spot (nothing new lands on it) but are not drawn
+      if (hiddenSet.has(id)) continue;
       const lead = canPivot(e) && !outSet.has(id);
       const pin = pinSet.has(id);
+      const target = targetSet.has(id);
+      const tagList = tags?.[id] ?? NO_TAGS;
       const p = prev.get(id);
       if (p && p.type === "entity") {
         const d = p.data;
-        let n: EntityNodeT = d.entity === e && d.lead === lead && d.pinned === pin ? p : { ...p, data: { entity: e, lead, pinned: pin }, zIndex: seedZ(e) };
+        let n: EntityNodeT =
+          d.entity === e && d.lead === lead && d.pinned === pin && d.target === target && d.tags === tagList
+            ? p
+            : { ...p, data: { entity: e, lead, pinned: pin, target, tags: tagList }, zIndex: seedZ(e) };
         if (calm && start.has(id)) n = { ...n, position: start.get(id)! };
         next.push(n);
       } else {
         const position = start.get(id) ?? targets.get(id) ?? placed.get(id) ?? { x: 0, y: 0 };
-        next.push({ id, type: "entity", position, data: { entity: e, lead, pinned: pin }, selected: id === selectedRef.current, deletable: false, zIndex: seedZ(e) });
+        next.push({ id, type: "entity", position, data: { entity: e, lead, pinned: pin, target, tags: tagList }, selected: id === selectedRef.current, deletable: false, zIndex: seedZ(e) });
         if (!calm) {
           if (e.seed && ses.quietSeed) ses.quietSeed = false;
           else fresh.push(id);
@@ -629,12 +689,16 @@ function BoardCanvas() {
       const k = ses.known.get(img.id);
       const pos = { x: img.x, y: img.y };
       ses.known.set(img.id, pos);
+      const twinOf = twins.get(img.id);
+      const twinImg = twinOf ? images[twinOf.id] : undefined;
+      const twin = twinOf && twinImg ? { name: twinImg.name, sameFile: twinOf.sameFile } : undefined;
       if (p && p.type === "image") {
-        let n: ImageNodeT = p.data.image === img ? p : { ...p, data: { image: img } };
+        const same = p.data.image === img && p.data.twin?.name === twin?.name && p.data.twin?.sameFile === twin?.sameFile;
+        let n: ImageNodeT = same ? p : { ...p, data: { image: img, twin } };
         if (!k || k.x !== pos.x || k.y !== pos.y) n = { ...n, position: pos };
         next.push(n);
       } else {
-        next.push({ id: img.id, type: "image", position: pos, data: { image: img }, deletable: false });
+        next.push({ id: img.id, type: "image", position: pos, data: { image: img, twin }, selected: img.id === useApp.getState().selectedPhoto, deletable: false });
         if (!calm) fresh.push(img.id);
       }
     }
@@ -687,14 +751,16 @@ function BoardCanvas() {
       else {
         const around = new Set<string>();
         for (const id of targets.keys()) {
+          if (hiddenSet.has(id)) continue;
           around.add(id);
           const par = parents.get(id);
-          if (par) around.add(par);
+          if (par && !hiddenSet.has(par)) around.add(par);
         }
-        scheduleFit([...around], true);
+        if (around.size) scheduleFit([...around], true);
       }
     }
-  }, [caseId, entities, docEdges, edgeList, positions, notes, images, pinned, seedId, autoLayout, reduceMotion, rf, fitTo, scheduleFit, startTweens, persist, flushPositions, writeZoom]);
+    // leadTypes: canPivot above reads it, so the leads are redrawn when /sources loads or a source is toggled
+  }, [caseId, entities, docEdges, edgeList, positions, notes, images, pinned, seedId, hiddenSet, tags, targetIds, twins, leadTypes, autoLayout, reduceMotion, rf, fitTo, scheduleFit, startTweens, persist, flushPositions, writeZoom]);
 
   // fit when the store asks for it (case opened, layout tidied)
   const lastFitTick = useRef(fitTick);
@@ -734,6 +800,11 @@ function BoardCanvas() {
   }, []);
 
   useEffect(() => {
+    // the find bar lights what it matches and dims the rest, like focus mode does
+    if (hits) {
+      useBoardUI.setState({ focus: hits });
+      return;
+    }
     if (!focusMode || !selectedId) {
       useBoardUI.setState({ focus: null });
       return;
@@ -744,7 +815,36 @@ function BoardCanvas() {
       if (ed.target === selectedId) set.add(ed.source);
     }
     useBoardUI.setState({ focus: set });
-  }, [focusMode, selectedId, edgeList]);
+  }, [focusMode, selectedId, edgeList, hits]);
+
+  // a photo picked in the inspector or elsewhere is lit here too; one picked here already is
+  useEffect(() => {
+    if (!selectedPhoto) return;
+    setNodes((nds) => (nds.some((n) => n.id === selectedPhoto && !n.selected) ? nds.map((n) => (n.id === selectedPhoto ? { ...n, selected: true } : n.selected ? { ...n, selected: false } : n)) : nds));
+  }, [selectedPhoto]);
+
+  // photos added before 2.1 have no perceptual hash; work it out from the preview the case keeps
+  useEffect(() => {
+    const missing = Object.values(images).filter((img) => !img.phash);
+    if (!missing.length) return;
+    let live = true;
+    void (async () => {
+      for (const img of missing) {
+        const h = await phashOfDataUrl(img.thumb);
+        if (!live) return;
+        // opening an old case is not editing it, so its place in the case list stays put
+        if (h) useApp.getState().updateImage(img.id, { phash: h }, caseId, false);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [images, caseId]);
+
+  // the person hid the card they had in hand, or it went: stop drawing a link from it
+  useEffect(() => {
+    if (linking && !shown(linking.from)) useBoardUI.setState({ linking: null });
+  }, [linking, shown]);
 
   // ---------- live runs ----------
   useEffect(() => {
@@ -824,7 +924,25 @@ function BoardCanvas() {
     [pick]
   );
 
-  const onNodeClick = useCallback((_: ReactMouseEvent, node: BoardNode) => pick(node.type === "entity" ? node.id : null), [pick]);
+  const pickPhoto = useCallback((id: string) => {
+    boardSel.current = null;
+    useApp.getState().selectPhoto(id);
+  }, []);
+
+  const onNodeClick = useCallback(
+    (_: ReactMouseEvent, node: BoardNode) => {
+      const from = useBoardUI.getState().linking?.from;
+      if (from) {
+        // drawing a link: the card clicked is the other end
+        if (node.type === "entity" && node.id !== from) void finishLink(from, node.id);
+        else if (node.type !== "entity") useApp.getState().toast("Links join two results. Pick a card, or press Esc to stop.", "neutral");
+        return;
+      }
+      if (node.type === "image") pickPhoto(node.id);
+      else pick(node.type === "entity" ? node.id : null);
+    },
+    [pick, pickPhoto]
+  );
 
   const onNodeDoubleClick = useCallback(
     (ev: ReactMouseEvent, node: BoardNode) => {
@@ -838,8 +956,19 @@ function BoardCanvas() {
 
   const onPaneClick = useCallback(() => {
     setMenu(null);
+    if (useBoardUI.getState().linking) {
+      useBoardUI.setState({ linking: null });
+      return;
+    }
     pick(null);
   }, [pick]);
+
+  const onEdgeContextMenu = useCallback((ev: ReactMouseEvent, edge: WireEdgeT) => {
+    ev.preventDefault();
+    const ed = useApp.getState().doc.edges[edge.id];
+    if (!ed) return;
+    setMenu({ x: ev.clientX, y: ev.clientY, items: linkMenu(ed) });
+  }, []);
 
   const onNodeDragStart: OnNodeDrag<BoardNode> = useCallback(
     (ev, node, dragged) => {
@@ -1022,12 +1151,12 @@ function BoardCanvas() {
         pick(null);
         items = noteMenu(node.data.note);
       } else {
-        pick(null);
+        pickPhoto(node.id);
         items = imageMenu(node.data.image, { showLocation: (id) => pick(id) });
       }
       setMenu({ x: ev.clientX, y: ev.clientY, items });
     },
-    [focusOn, pick, selectedIds]
+    [focusOn, pick, pickPhoto, selectedIds]
   );
 
   const onSelectionContextMenu = useCallback((ev: ReactMouseEvent, sel: BoardNode[]) => {
@@ -1049,7 +1178,15 @@ function BoardCanvas() {
       setMenu({
         x: ev.clientX,
         y: ev.clientY,
-        items: paneMenu({ addNote: () => addNoteAt(at), addEntity: () => void addEntityAt(at), fit: fitAll, reset: tidy, empty: !nodesRef.current.length }),
+        items: paneMenu({
+          addNote: () => addNoteAt(at),
+          addEntity: () => void addEntityAt(at),
+          fit: fitAll,
+          reset: tidy,
+          find: openFind,
+          empty: !nodesRef.current.length,
+          hidden: useApp.getState().doc.hidden?.length ?? 0,
+        }),
       });
     },
     [rf, addNoteAt, addEntityAt, fitAll, tidy]
@@ -1064,6 +1201,19 @@ function BoardCanvas() {
       if (app.paletteOpen || app.settingsOpen || app.onboarding.open) return;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      if (mod && k === "f") {
+        e.preventDefault();
+        openFind();
+        return;
+      }
+      if (e.key === "Escape" && useBoardUI.getState().linking) {
+        useBoardUI.setState({ linking: null });
+        return;
+      }
+      if (e.key === "Escape" && useBoardUI.getState().find.open && !mod) {
+        useBoardUI.setState({ find: { open: false, query: "", types: [] }, hits: null });
+        return;
+      }
       if (mod && k === "a") {
         e.preventDefault();
         setNodes((nds) => nds.map((n) => (n.selected ? n : { ...n, selected: true })));
@@ -1108,6 +1258,24 @@ function BoardCanvas() {
           e.preventDefault();
           addNoteAt(clearSpotNear(centerFlow(), nodesRef.current));
           break;
+        case "h":
+        case "H": {
+          const ids = selectedIds().filter((id) => app.doc.entities[id]);
+          if (ids.length) {
+            e.preventDefault();
+            hideOnBoard(ids);
+          }
+          break;
+        }
+        case "l":
+        case "L": {
+          const ent = app.selectedId ? app.doc.entities[app.selectedId] : undefined;
+          if (ent) {
+            e.preventDefault();
+            startLinking(ent.id);
+          }
+          break;
+        }
         case "/":
           if (pill.current) {
             e.preventDefault();
@@ -1153,7 +1321,7 @@ function BoardCanvas() {
     session.current.userMoved = false;
   }, []);
 
-  // ---------- dropping photos ----------
+  // ---------- dropping photos and files ----------
   const dragDepth = useRef(0);
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
 
@@ -1179,49 +1347,114 @@ function BoardCanvas() {
     dragDepth.current = 0;
     setDropping(false);
     const files = Array.from(e.dataTransfer.files);
-    const photos = files.filter(isPhoto);
+    if (!files.length) return;
     const app = useApp.getState();
-    if (!photos.length) {
-      app.toast("Only photos can be dropped on the board. Vantage reads their location and camera details.", "bad");
-      return;
-    }
     const base = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    // reading a photo takes a while; the photos belong to the case they were dropped on (and
+    // reading a file takes a while; the files belong to the case they were dropped on (and
     // `base` is in its coordinates) even if another case is opened in the meantime
     const caseId = app.doc.id;
     // the latest look at that case, for whether a location is on it already; it is not refreshed
     // once the case is closed, so locations added after that are remembered here
     let seen = app.doc;
     const added = new Set<string>();
-    for (const [i, file] of photos.entries()) {
-      const at = { x: Math.round(base.x + i * 36), y: Math.round(base.y + i * 36) };
+    const grid = dropGrid(base, () => {
+      const st = useApp.getState();
+      const d = st.doc.id === caseId ? st.doc : seen;
+      return [...Object.values(d.positions), ...Object.values(d.images), ...Object.values(d.notes)];
+    });
+
+    /** Where the case is now; null (after saying so) when it no longer exists. */
+    const whereNow = () => {
+      const st = useApp.getState();
+      const here = st.doc.id === caseId;
+      // once the case is closed, its entry in the list of cases; it has none if it was deleted,
+      // or left while still empty, which does not keep it
+      const away = here ? undefined : st.index.find((m) => m.id === caseId);
+      if (!here && !away) {
+        st.toast("Stopped adding files because the case they were dropped on no longer exists.", "bad");
+        return null;
+      }
+      if (here) seen = st.doc;
+      return { st, here, away };
+    };
+
+    const addPhoto = async (file: File): Promise<boolean> => {
+      const photo = await readPhoto(file);
+      const w = whereNow();
+      if (!w) return false;
+      const { st, here, away } = w;
+      const loc = photo.location;
+      const existed = loc ? !!seen.entities[loc.id] || added.has(loc.id) : false;
+      const newPin = !!loc && !existed && !seen.positions[loc.id];
+      const spot = grid.place(newPin ? 1 : 0);
+      const at = spot.at;
+      const twin = Object.values(seen.images).find((img) => findTwins([img, { id: "new", ...photo.image }]).size);
+      const imageId = st.addImage({ ...photo.image, x: at.x, y: at.y }, loc, caseId);
+      keepOriginal(imageId, file);
+      if (loc) added.add(loc.id);
+      if (loc && newPin) {
+        // the fly-in from the photo only means something on the board showing that case
+        if (here) session.current.hints.set(loc.id, at);
+        st.setPositions({ [loc.id]: spot.leads[0] }, caseId);
+      }
+      if (away) st.toast(`${file.name} was added to ${away.name}, where it was dropped.`, "neutral");
+      else {
+        markFresh([imageId], []);
+        if (twin) st.toast(`${file.name} shows the same picture as ${twin.name}, which is already on the board.`, "neutral");
+        else if (loc) st.toast(`${file.name} carries a GPS position. It is pinned on the board and the globe.`, "good");
+        else if (Object.keys(photo.image.exif ?? {}).length) st.toast(`${file.name} has no GPS position. Its camera details were read.`, "neutral");
+        else st.toast(`${file.name} carries no GPS position or camera details.`, "neutral");
+      }
+      return true;
+    };
+
+    const addFile = async (file: File): Promise<boolean> => {
+      const read = await readDroppedFile(file, { hashSource: await hashSourceOn() });
+      const w = whereNow();
+      if (!w) return false;
+      const { st, here, away } = w;
+      const already = !!seen.entities[read.fileId];
+      // the file and the cards read from it go into a cell of their own; cards the board has already stay put
+      const positions: Record<string, XY> = {};
+      if (!already) {
+        const leads = read.entities.filter((e) => e.id !== read.fileId && !seen.entities[e.id]);
+        const spot = grid.place(leads.length);
+        positions[read.fileId] = spot.at;
+        leads.forEach((e, k) => (positions[e.id] = spot.leads[k]));
+      }
+      st.addFound(read.entities, read.edges, {
+        caseId,
+        positions,
+        activity: already ? undefined : read.meta ? `Read the metadata of ${file.name}` : `Added ${file.name}`,
+        entityId: read.fileId,
+      });
+      if (away) st.toast(`${file.name} was added to ${away.name}, where it was dropped.`, "neutral");
+      else if (already) st.toast(`${file.name} is already on the board.`, "neutral");
+      else {
+        markFresh([read.fileId], []);
+        if (!read.meta) st.toast(`${file.name} is on the board with its SHA-256. Vantage reads authors and dates from PDF, Office and OpenDocument files.`, "neutral");
+        else if (read.roles.length) st.toast(`Read ${file.name}. The ${joinAnd([...new Set(read.roles)])} named in it ${read.roles.length === 1 ? "is" : "are"} linked to it.`, "good");
+        else st.toast(`Read ${file.name}. It names no author or company; its dates and the program that made it are in the details.`, "neutral");
+      }
+      if (here) pick(read.fileId);
+      return true;
+    };
+
+    for (const file of files) {
       try {
-        const photo = await readPhoto(file);
-        const st = useApp.getState();
-        const here = st.doc.id === caseId;
-        // once the case is closed, its entry in the list of cases; it has none if it was deleted,
-        // or left while still empty, which does not keep it
-        const away = here ? undefined : st.index.find((m) => m.id === caseId);
-        if (!here && !away) {
-          st.toast("Stopped adding photos because the case they were dropped on no longer exists.", "bad");
-          return;
+        if (file.size > MAX_FILE) throw new Error(`${file.name} is larger than 100 MB, so it was left out.`);
+        let done = false;
+        if (isPhoto(file)) {
+          try {
+            done = await addPhoto(file);
+            if (!done) return;
+            continue;
+          } catch (err) {
+            // a picture this engine cannot draw (HEIC, TIFF) still has a hash and maybe camera details
+            if (!(err instanceof UnreadablePhoto)) throw err;
+          }
         }
-        if (here) seen = st.doc;
-        const loc = photo.location;
-        const existed = loc ? !!seen.entities[loc.id] || added.has(loc.id) : false;
-        const imageId = st.addImage({ ...photo.image, x: at.x, y: at.y }, loc, caseId);
-        if (loc) added.add(loc.id);
-        if (loc && !existed && !seen.positions[loc.id]) {
-          // the fly-in from the photo only means something on the board showing that case
-          if (here) session.current.hints.set(loc.id, at);
-          st.setPositions({ [loc.id]: { x: at.x + 290, y: at.y } }, caseId);
-        }
-        if (away) st.toast(`${file.name} was added to ${away.name}, where it was dropped.`, "neutral");
-        else {
-          markFresh([imageId], []);
-          if (loc) st.toast(`${file.name} carries a GPS position. It is pinned on the board and the globe.`, "good");
-          else st.toast(`${file.name} has no GPS position. Its camera details were read.`, "neutral");
-        }
+        if (!(await addFile(file))) return;
       } catch (err) {
         useApp.getState().toast(err instanceof Error ? err.message : `${file.name} could not be read.`, "bad");
       }
@@ -1233,7 +1466,16 @@ function BoardCanvas() {
   const single = selectedId && nodes.some((n) => n.id === selectedId) ? selectedId : null;
 
   return (
-    <div ref={wrap} className="absolute inset-0" onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={(e) => void onDrop(e)} data-tour="board">
+    <div
+      ref={wrap}
+      className="absolute inset-0"
+      data-linking={linking ? "" : undefined}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={(e) => void onDrop(e)}
+      data-tour="board"
+    >
       <ReactFlow<BoardNode, WireEdgeT>
         className="board-flow"
         nodes={nodes}
@@ -1248,6 +1490,7 @@ function BoardCanvas() {
         onSelectionContextMenu={onSelectionContextMenu}
         onPaneClick={onPaneClick}
         onPaneContextMenu={onPaneContextMenu}
+        onEdgeContextMenu={onEdgeContextMenu}
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
@@ -1289,8 +1532,11 @@ function BoardCanvas() {
             ariaLabel="Overview of the board"
           />
         )}
-        {single && <SelectionBar id={single} />}
+        {single && !linking && <SelectionBar id={single} />}
+        {linking && <LinkDraft from={linking.from} />}
+        {!hub && <FindBar />}
       </ReactFlow>
+      {!hub && <HiddenChip />}
 
       <AnimatePresence>{hub && <SearchHub key={`hub-${caseId}`} onLaunch={onLaunch} />}</AnimatePresence>
       {!hub && <SearchPill ref={pill} onRun={onPillRun} />}
@@ -1310,10 +1556,12 @@ function BoardCanvas() {
               animate={{ y: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 18 }}
             >
-              <ImageSquare size={30} />
+              <FilePlus size={30} />
             </motion.span>
-            <div className="display-soft text-h3 text-ink">Drop a photo to read its location</div>
-            <div className="max-w-[380px] text-center text-body text-ink-3">GPS, camera and capture time are read on this machine. Only a small preview is kept in the case.</div>
+            <div className="display-soft text-h3 text-ink">Drop photos or documents to read them</div>
+            <div className="max-w-[420px] text-center text-body text-ink-3">
+              Photos give their location, camera and capture time. PDF and Office files give their author, the program that made them and their dates. Everything is read on this machine, and only a small preview of a photo is kept in the case.
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

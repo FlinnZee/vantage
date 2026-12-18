@@ -32,6 +32,7 @@ export function readout(value: string): { type: InputType; text: string } | null
   const type = detectKind(v) as InputType;
   if (DEMO_VALUES.has(v.toLowerCase())) return { type, text: "That is part of the demo case on this board." };
   const n = COUNT[type];
+  if (n === 0) return { type, text: `Reads as ${ARTICLE_NAME[type]}. In the app, only a source with an API key answers it. This page looks nothing up.` };
   const would = `${n} ${n === 1 ? "source" : "sources"} would ${VERB[type] ?? "answer it"}${offlineOnly(type) ? ", offline" : ""}`;
   return { type, text: `Reads as ${ARTICLE_NAME[type]}. In the app, ${would}. This page looks nothing up.` };
 }

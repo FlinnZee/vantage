@@ -12,7 +12,9 @@ const COLUMNS: { title: string; rows: string[] }[] = [
     title: "Stays here",
     rows: [
       "Your cases, kept in the app's storage on this computer. Save a .vantage file to move one.",
-      "Photos you drop on the board. Their EXIF and GPS are read in place.",
+      "Photos and documents you drop on the board. Their EXIF, GPS and authors are read in place.",
+      "Where most IP addresses are: their country and network owner come from the database inside the app.",
+      "API keys you add, kept in the system's credential store.",
       "Reports and exports, written where you save them.",
       "The launch token. A new one every time the app starts.",
     ],
@@ -21,7 +23,9 @@ const COLUMNS: { title: string; rows: string[] }[] = [
     title: "Leaves by your route",
     rows: [
       "Each lookup, to the source that answers it.",
+      "An API key, only to its own service, with the lookups that need it.",
       "Profile pictures, fetched by the engine, not the window.",
+      "List updates, only when you ask for them in Settings, under Engine: the IP database from db-ip.com and the WhatsMyName site list.",
       "The update check: a request to api.github.com for the latest release, sent by the engine when the app starts and when you check in Settings. Turn off the check at start-up in Settings, under Updates.",
     ],
   },
@@ -31,7 +35,7 @@ const COLUMNS: { title: string; rows: string[] }[] = [
   },
   {
     title: "Never",
-    rows: ["An account.", "API keys.", "Telemetry.", "Analytics."],
+    rows: ["An account.", "Telemetry.", "Analytics."],
   },
 ];
 

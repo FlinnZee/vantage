@@ -4,3 +4,6 @@ httpx[socks]==0.29.0
 dnspython==2.9.2
 phonenumbers==9.0.45
 certifi==2026.11.20
+keyring==25.7.0
+maxminddb==3.3.0
+regex==2026.12.10

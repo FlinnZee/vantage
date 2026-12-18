@@ -1260,7 +1260,7 @@
   display: grid;
   gap: 18px;
 }
-/* the matrix in miniature: 22 sources down, 8 kinds of input across, the chosen column lit */
+/* the matrix in miniature: one row per source, 8 kinds of input across, the chosen column lit */
 .mx-mini {
   display: block;
   width: 144px;

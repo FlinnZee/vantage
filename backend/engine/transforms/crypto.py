@@ -5,7 +5,6 @@ result, which would read as a real (and misleading) answer.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,9 +12,9 @@ from ..net import BadResponse, Fetched, FetchError
 from ..registry import Ctx, Result, SourceError, SourceLimited, register
 from ..types import Entity, TimePoint
 from ._util import check_status, finding, iso_time, read_json, text_of
+from .chain_bitcoin import BLOCKSTREAM as BLOCKSTREAM_API
+from .chain_common import address_problem, chain_of, esplora_rows, is_chain, paced_get
 
-ETH = re.compile(r"0x[a-fA-F0-9]{40}")
-BTC = re.compile(r"[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{25,62}")
 ETHPLORER = "https://api.ethplorer.io"
 BLOCKCHAIN_INFO = "https://blockchain.info"
 BLOCKSTREAM = "https://blockstream.info/api"
@@ -202,17 +201,20 @@ def parse_blockstream(address: str, data: dict[str, Any]) -> Wallet:
 
 
 async def _blockstream(ctx: Ctx, address: str) -> Wallet:
-    res = await ctx.net.get(f"{BLOCKSTREAM}/address/{address}", headers={"Accept": "application/json"})
+    # spaced out with the Bitcoin transactions source's requests, and its /txs answer shared
+    res = await paced_get(ctx, BLOCKSTREAM_API.name, BLOCKSTREAM_API.interval, f"{BLOCKSTREAM}/address/{address}", headers={"Accept": "application/json"})
     check_status(res, "Blockstream")
     data = read_json(res, "Blockstream")
     if not isinstance(data, dict):
         raise SourceError("Blockstream sent an answer Vantage could not read")
     wallet = parse_blockstream(address, data)
-    txs = await ctx.net.get(f"{BLOCKSTREAM}/address/{address}/txs", headers={"Accept": "application/json"})
-    if txs.ok:
-        rows = read_json(txs, "Blockstream")
-        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-            wallet.latest = iso_time((rows[0].get("status") or {}).get("block_time"))
+    try:
+        rows = await esplora_rows(ctx, BLOCKSTREAM_API, address)
+    except (SourceError, FetchError):
+        rows = None  # the latest date is a nice-to-have
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+        status = rows[0].get("status")
+        wallet.latest = iso_time(status.get("block_time")) if isinstance(status, dict) else None
     return wallet
 
 
@@ -271,15 +273,21 @@ def wallet_result(entity: Entity, wallet: Wallet) -> Result:
     "Blockchain lookup",
     {"crypto"},
     "Balance, transaction count and first/latest activity of a Bitcoin or Ethereum address",
+    # the other chains have sources of their own (chain_*.py)
+    when=is_chain("bitcoin", "ethereum"),
 )
 async def crypto(entity: Entity, ctx: Ctx) -> Result:
     address = entity.value.strip()
-    if ETH.fullmatch(address):
-        wallet, note = await ethereum(ctx, address)
-    elif BTC.fullmatch(address):
-        wallet, note = await bitcoin(ctx, address)
-    else:
+    chain = chain_of(address)
+    if chain not in ("bitcoin", "ethereum"):
         raise SourceError("Only Bitcoin and Ethereum addresses are supported.")
+    problem = address_problem(chain, address)
+    if problem:
+        raise SourceError(problem)
+    if chain == "ethereum":
+        wallet, note = await ethereum(ctx, address)
+    else:
+        wallet, note = await bitcoin(ctx, address.lower() if address.lower().startswith("bc1") else address)
     out = wallet_result(entity, wallet)
     out.note = note
     return out

@@ -57,7 +57,7 @@ export function Privacy() {
             <h3 className="h3">Where you set the route</h3>
             <p className="body">
               In the app, Settings under Engine is where you set the proxy every lookup takes. Leave it empty to connect directly. Here it is Tor, at{" "}
-              <Ident>socks5h://127.0.0.1:9050</Ident>.
+              <Ident>socks5h://127.0.0.1:9050</Ident>. Since 2.1 the same page has a Route through Tor switch, which starts Tor for you.
             </p>
           </div>
           <Figure name="settings" width="min(100vw - 64px, 820px)" caption={false} className="privacy-fig only-wide" rise />

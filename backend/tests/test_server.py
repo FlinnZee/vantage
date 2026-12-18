@@ -3,6 +3,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -126,6 +127,93 @@ def test_real_process_exits_on_the_stop_line():
         stderr=subprocess.DEVNULL,
     )
     try:
+        proc.stdin.write(b"exit\n")
+        proc.stdin.flush()
+        assert proc.wait(timeout=20) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdin.close()
+
+
+# ---------------------------------------------------------------- token handoff and shutdown
+def test_the_token_is_dropped_from_the_environment_once_read():
+    env = {"VANTAGE_TOKEN": "from-the-app", "PATH": "/usr/bin"}
+    config, _ = server.resolve_options([], env=env)
+    server.forget_token(env)
+    assert config.token == "from-the-app" and env == {"PATH": "/usr/bin"}
+    server.forget_token(env)  # nothing to drop is fine
+
+
+def test_main_takes_the_token_out_of_its_own_environment(monkeypatch):
+    import app
+    import uvicorn
+
+    seen = {}
+    monkeypatch.setenv("VANTAGE_TOKEN", "from-the-app")
+    monkeypatch.setattr(server, "setup_logging", lambda dev: None)
+    monkeypatch.setattr(server, "watch_stdin", lambda: None)
+    monkeypatch.setattr(app, "create_app", lambda config: seen.setdefault("config", config))
+    monkeypatch.setattr(uvicorn, "run", lambda application, **kw: seen.setdefault("env", dict(os.environ)))
+    server.main(["--port", "49152"])
+    assert seen["config"].token == "from-the-app"
+    assert "VANTAGE_TOKEN" not in seen["env"] and "VANTAGE_TOKEN" not in os.environ
+
+
+def test_exiting_stops_tor_first(monkeypatch):
+    order = []
+    fake_tor = type(sys)("engine.tor")
+    fake_tor.stop_all = lambda: order.append("tor stopped")
+    monkeypatch.setitem(sys.modules, "engine.tor", fake_tor)
+
+    def fake_exit(code):
+        order.append(f"exit {code}")
+        raise SystemExit(code)
+
+    monkeypatch.setattr(os, "_exit", fake_exit)
+    with pytest.raises(SystemExit):
+        server._exit_now("asked to stop")
+    assert order == ["tor stopped", "exit 0"]
+
+
+def test_exiting_goes_ahead_when_tor_cannot_be_stopped(monkeypatch):
+    order = []
+    fake_tor = type(sys)("engine.tor")
+
+    def broken():
+        raise OSError("no such process")
+
+    fake_tor.stop_all = broken
+    monkeypatch.setitem(sys.modules, "engine.tor", fake_tor)
+    monkeypatch.setattr(os, "_exit", lambda code: order.append(code))
+    server._exit_now("stdin closed")
+    assert order == [0]
+
+
+def test_real_process_takes_the_token_from_its_environment():
+    import httpx
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {**os.environ, "VANTAGE_TOKEN": "env-token-for-a-test"}
+    proc = subprocess.Popen(
+        [sys.executable, str(Path(server.__file__)), "--port", str(port)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+    )
+    try:
+        status = None
+        for _ in range(100):
+            try:
+                r = httpx.get(f"http://127.0.0.1:{port}/health", headers={"X-Vantage-Token": "env-token-for-a-test"}, timeout=1, trust_env=False)
+                status = r.status_code
+                break
+            except httpx.TransportError:
+                time.sleep(0.2)
+        assert status == 200
         proc.stdin.write(b"exit\n")
         proc.stdin.flush()
         assert proc.wait(timeout=20) == 0

@@ -3,6 +3,8 @@
 // derived value actually changed, not every node on the board.
 
 import { create } from "zustand";
+import type { EntityType } from "../../engine/types";
+import { useApp } from "../../store/app";
 
 export interface BoardUI {
   /** mirror of the app selection, read by edges to light up */
@@ -26,6 +28,12 @@ export interface BoardUI {
    * wait for a hover. Nodes missing from the map keep their label underneath.
    */
   labels: Map<string, LabelPlace>;
+  /** drawing a link by hand: the card it starts from, until another card is clicked */
+  linking: { from: string } | null;
+  /** the find bar: what it looks for and which types it keeps */
+  find: { open: boolean; query: string; types: EntityType[] };
+  /** cards the find bar matches, null while it has nothing to match against */
+  hits: Set<string> | null;
 }
 
 export type LabelPlace = "above" | "hidden";
@@ -40,7 +48,25 @@ export const useBoardUI = create<BoardUI>(() => ({
   drag: null,
   dragging: false,
   labels: NO_LABELS,
+  linking: null,
+  find: { open: false, query: "", types: [] },
+  hits: null,
 }));
+
+/** Start drawing a link from this card; the next card clicked is the other end. */
+export function startLinking(from: string) {
+  const app = useApp.getState();
+  // the link is drawn from the card itself, so a hidden one has to come back first
+  if (app.doc.hidden?.includes(from)) {
+    app.showOnBoard([from]);
+    app.toast(`${app.doc.entities[from]?.label ?? "That card"} was hidden on the board. It is shown again so the link can be drawn from it.`, "neutral");
+  }
+  useBoardUI.setState({ linking: { from } });
+}
+
+export function openFind() {
+  useBoardUI.setState((s) => ({ find: { ...s.find, open: true } }));
+}
 
 // Ids that should animate in when they first mount. Filled by the board when a
 // stream of results arrives and drained by the node or edge on mount, so nodes

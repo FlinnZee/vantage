@@ -3,7 +3,7 @@
 
 import { useApp } from "../store/app";
 import { copyWithToast } from "./clipboard";
-import { exportCaseFile, safeFileName, saveText } from "./files";
+import { exportCaseFile, safeFileName, saveBytes, saveText } from "./files";
 
 function caseOrWarn() {
   const s = useApp.getState();
@@ -71,4 +71,55 @@ export async function copySummaryMarkdown(): Promise<void> {
 export async function saveCaseFile(): Promise<void> {
   if (!caseOrWarn()) return;
   await exportCaseFile();
+}
+
+// ---------------------------------------------------------------- the board as a picture or data
+
+function boardOrWarn() {
+  const s = useApp.getState();
+  const d = s.doc;
+  if (!Object.keys(d.entities).length && !Object.keys(d.images).length && !Object.keys(d.notes).length) {
+    s.toast("The board is empty. Search for something first, then export it.", "neutral");
+    return null;
+  }
+  return d;
+}
+
+export async function exportGraphPng(): Promise<void> {
+  const doc = boardOrWarn();
+  if (!doc) return;
+  try {
+    const { buildGraphSvg, svgToPng } = await import("./graph");
+    const pic = await buildGraphSvg(doc);
+    const png = await svgToPng(pic);
+    const path = await saveBytes(`${safeFileName(doc.name)} board ${stamp()}.png`, png, "image/png", [{ name: "PNG image", extensions: ["png"] }]);
+    if (path) useApp.getState().toast("Saved the board as a PNG image.", "good");
+  } catch (e) {
+    fail("The image could not be saved", e);
+  }
+}
+
+export async function exportGraphSvg(): Promise<void> {
+  const doc = boardOrWarn();
+  if (!doc) return;
+  try {
+    const { buildGraphSvg } = await import("./graph");
+    const pic = await buildGraphSvg(doc);
+    const path = await saveText(`${safeFileName(doc.name)} board ${stamp()}.svg`, pic.svg, [{ name: "SVG drawing", extensions: ["svg"] }]);
+    if (path) useApp.getState().toast("Saved the board as an SVG drawing. It scales to any size and opens in a browser.", "good");
+  } catch (e) {
+    fail("The drawing could not be saved", e);
+  }
+}
+
+export async function exportGraphJson(): Promise<void> {
+  const doc = boardOrWarn();
+  if (!doc) return;
+  try {
+    const { buildGraphJson } = await import("./graph");
+    const path = await saveText(`${safeFileName(doc.name)} graph ${stamp()}.json`, buildGraphJson(doc), [{ name: "JSON graph", extensions: ["json"] }]);
+    if (path) useApp.getState().toast("Saved every result and link as a JSON graph.", "good");
+  } catch (e) {
+    fail("The graph could not be saved", e);
+  }
 }

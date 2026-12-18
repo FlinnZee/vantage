@@ -1,12 +1,14 @@
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowsClockwise, MagnifyingGlass } from "@phosphor-icons/react";
 import { putSettings } from "../../engine/api";
-import type { SourceInfo } from "../../engine/types";
+import type { KeyInfo, SourceInfo } from "../../engine/types";
 import { useApp } from "../../store/app";
 import { cn } from "../../lib/cn";
-import { TYPE_META } from "../../lib/entity";
+import { TYPE_META, typeMeta } from "../../lib/entity";
 import { Button, Switch } from "../../ui/controls";
 import { TypeTile } from "../../ui/entity-bits";
+import { useKeys } from "../keys";
+import { openKeySettings } from "../nav";
 import { SectionHead, readableError } from "../ui";
 
 export function SourcesSection() {
@@ -20,6 +22,22 @@ export function SourcesSection() {
 
   const enabled = (s: SourceInfo) => pending[s.id] ?? s.enabled;
   const onCount = sources.filter(enabled).length;
+  // "Turn all on" leaves active and paid sources alone: each of those is a choice to make on its own
+  const offPassive = sources.filter((s) => !s.active && !s.paid && !enabled(s));
+
+  // key status for keyed sources; only asked for when there are any, since reading it may
+  // make the system ask the person to unlock their keyring
+  const keyed = sources.some((s) => s.needs_key);
+  const keysLoad = useKeys((s) => s.load);
+  const refreshKeys = useKeys((s) => s.refresh);
+  useEffect(() => {
+    if (online && keyed) void refreshKeys();
+  }, [online, keyed, refreshKeys]);
+  const keyInfo = useMemo(() => {
+    const m = new Map<string, KeyInfo>();
+    if (keysLoad.state === "ready") for (const k of keysLoad.data.keys) m.set(k.name, k);
+    return m;
+  }, [keysLoad]);
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -29,7 +47,8 @@ export function SourcesSection() {
       (s) =>
         s.name.toLowerCase().includes(t) ||
         s.description.toLowerCase().includes(t) ||
-        s.accepts.some((k) => TYPE_META[k].one.toLowerCase().includes(t) || TYPE_META[k].many.toLowerCase().includes(t)),
+        (t.length >= 3 && tagsOf(s).some((tag) => tag.toLowerCase().includes(t))) ||
+        s.accepts.some((k) => typeMeta(k).one.toLowerCase().includes(t) || typeMeta(k).many.toLowerCase().includes(t)),
     );
   }, [sources, q]);
 
@@ -100,8 +119,8 @@ export function SourcesSection() {
         <span className="flex-none text-small tabular-nums text-ink-3">
           <span className="text-ink">{onCount}</span> of {sources.length} on
         </span>
-        {onCount < sources.length && (
-          <Button tone="quiet" size="sm" onClick={() => apply(Object.fromEntries(sources.filter((s) => !enabled(s)).map((s) => [s.id, true])))}>
+        {offPassive.length > 0 && (
+          <Button tone="quiet" size="sm" onClick={() => apply(Object.fromEntries(offPassive.map((s) => [s.id, true])))}>
             Turn all on
           </Button>
         )}
@@ -109,7 +128,15 @@ export function SourcesSection() {
 
       <ul className="overflow-hidden rounded-card border border-wire bg-plate">
         {shown.map((s) => (
-          <SourceRow key={s.id} s={s} on={enabled(s)} saving={s.id in pending} onToggle={toggle} />
+          <SourceRow
+            key={s.id}
+            s={s}
+            on={enabled(s)}
+            saving={s.id in pending}
+            onToggle={toggle}
+            keyInfo={s.needs_key ? keyInfo.get(s.needs_key) : undefined}
+            keys={keysLoad.state === "ready" ? (keysLoad.data.store.available ? "ready" : "no-store") : keysLoad.state === "error" ? "failed" : "loading"}
+          />
         ))}
         {!shown.length && <li className="px-4 py-8 text-center text-small text-ink-3">No source matches “{q}”.</li>}
       </ul>
@@ -117,34 +144,64 @@ export function SourcesSection() {
   );
 }
 
+const TAG = "rounded-[5px] border border-wire-hi px-1.5 text-micro leading-[16px] text-ink-2";
+
+/** The labels a source row carries next to its name; the filter matches them too. */
+function tagsOf(s: SourceInfo): string[] {
+  return [
+    !s.network && "Runs on this machine",
+    s.needs_key && "Needs an API key",
+    s.active && "Contacts the target",
+    s.paid && "Uses paid credits",
+  ].filter((x): x is string => !!x);
+}
+
+/** How far the key list has got: "no-store" when keys cannot be kept on this system at all. */
+type KeysStatus = "loading" | "failed" | "ready" | "no-store";
+
 const SourceRow = memo(function SourceRow({
   s,
   on,
   saving,
   onToggle,
+  keyInfo,
+  keys,
 }: {
   s: SourceInfo;
   on: boolean;
   saving: boolean;
   onToggle: (id: string, on: boolean) => void;
+  keyInfo?: KeyInfo;
+  keys: KeysStatus;
 }) {
   return (
     <li className={cn("flex items-start gap-4 border-t border-wire px-4 py-3.5 first:border-t-0 transition-opacity", !on && "opacity-60")}>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-body text-ink">{s.name}</span>
-          {!s.network && (
-            <span className="rounded-[5px] border border-wire-hi px-1.5 text-micro leading-[16px] text-ink-2" title="Nothing leaves this machine">
-              Runs on this machine
+          {tagsOf(s).map((tag) => (
+            <span key={tag} className={TAG} title={tag === "Runs on this machine" ? "Nothing leaves this machine" : undefined}>
+              {tag}
             </span>
-          )}
+          ))}
         </div>
         <p className="mt-0.5 text-small leading-[17px] text-ink-3">{s.description}</p>
+        {s.active && (
+          <p className="mt-1.5 max-w-[60ch] text-small leading-[17px] text-ink-2">
+            This lookup reaches the target&apos;s own servers, and the target can notice it. Off until you turn it on.
+          </p>
+        )}
+        {s.paid && (
+          <p className="mt-1.5 max-w-[60ch] text-small leading-[17px] text-ink-2">
+            Each lookup spends credits from your paid plan with this service. Off until you turn it on.
+          </p>
+        )}
+        {s.needs_key && <KeyLine name={s.needs_key} info={keyInfo} keys={keys} />}
         <div className="mt-2 flex flex-wrap items-center gap-1">
           {s.accepts.map((k) => (
             <span key={k} className="inline-flex h-[22px] items-center gap-1.5 rounded-[7px] border border-wire bg-ground pl-[3px] pr-2 text-micro text-ink-2">
-              <TypeTile type={k} size={16} state="muted" className="!border-0" />
-              {TYPE_META[k].many}
+              {k in TYPE_META && <TypeTile type={k} size={16} state="muted" className="!border-0" />}
+              {typeMeta(k).many}
             </span>
           ))}
         </div>
@@ -156,3 +213,31 @@ const SourceRow = memo(function SourceRow({
     </li>
   );
 });
+
+/** Whether a keyed source has its key, with a way to add one. */
+function KeyLine({ name, info, keys }: { name: string; info?: KeyInfo; keys: KeysStatus }) {
+  const has = keys === "ready" && info?.set === true;
+  const text =
+    keys === "no-store"
+      ? "Skipped: this system has no secure place to keep its key."
+      : keys === "loading"
+        ? "Checking whether its key is saved."
+        : keys === "failed" || !info || info.set === null
+          ? "Vantage could not check whether its key is saved."
+          : has
+            ? `${info.service} key saved.`
+            : "Skipped until you add its key.";
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      <span className={cn("flex items-center gap-2 text-small", has ? "text-mint" : "text-ink-2")}>
+        <span className="joint" data-state={has ? "done" : keys === "loading" ? "running" : "skipped"} />
+        {text}
+      </span>
+      {keys !== "no-store" && keys !== "loading" && (
+        <Button tone="quiet" size="sm" className="!h-6 !px-1.5" onClick={() => openKeySettings(name)}>
+          {has ? "Change key" : "Add key"}
+        </Button>
+      )}
+    </div>
+  );
+}

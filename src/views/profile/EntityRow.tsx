@@ -1,14 +1,12 @@
 import { memo, type ReactNode } from "react";
 import type { Entity } from "../../engine/types";
 import { cn } from "../../lib/cn";
-import { topSeverity } from "../../lib/entity";
+import { isIdentType, topSeverity } from "../../lib/entity";
 import { ConfidenceBadge, SeverityPill, TypeTile, tileState } from "../../ui/entity-bits";
 import { CopyButton } from "./bits";
 
-const IDENT_TYPES = new Set(["email", "username", "phone", "domain", "ip", "crypto", "wallet", "discord", "url"]);
-
 export function isIdentifier(e: Entity): boolean {
-  return IDENT_TYPES.has(e.type);
+  return isIdentType(e.type);
 }
 
 /**

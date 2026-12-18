@@ -4,25 +4,33 @@
 
 import { create } from "zustand";
 import { fetchSources, health, isTauri, onBackendExited, openRun, restartBackend, waitForBackend } from "../engine/api";
-import type {
-  ActivityItem,
-  CaseDoc,
-  CaseMeta,
-  Edge,
-  Entity,
-  EntityType,
-  Health,
-  ImageItem,
-  InputKind,
-  NoteItem,
-  RunEvent,
-  SourceInfo,
-  SourceState,
-} from "../engine/types";
+import type { ActivityItem, CaseMeta, Edge, Entity, EntityType, Health, InputKind, NoteItem, RunEvent, SourceInfo, SourceState } from "../engine/types";
 import { resolveKind } from "../lib/detect";
-import { edgeId, entityId, localId } from "../lib/ids";
+import { entityId, localId } from "../lib/ids";
 import { plural } from "../lib/format";
-import { applyBatch, blankCase, hasContent, metaOf, parseCaseFile, pushActivity, removeEntities } from "./merge";
+import {
+  applyBatch,
+  blankCase,
+  cleanTag,
+  hasContent,
+  isManual,
+  linkBetween,
+  manualEdgeId,
+  metaOf,
+  parseCaseFile,
+  pushActivity,
+  removeEntities,
+  restoreMarks,
+  withHidden,
+  withLink,
+  withoutLink,
+  withTags,
+  withTargets,
+  type Case,
+  type LinkEdge,
+  type Marks,
+  type PhotoItem,
+} from "./merge";
 import {
   clearCases,
   deleteCase as dbDeleteCase,
@@ -88,6 +96,8 @@ export interface RemovedSnapshot {
   positions: Record<string, { x: number; y: number }>;
   pinned: string[];
   seedId?: string;
+  /** tags, targets and hidden marks the entities had (2.1) */
+  marks?: Marks;
 }
 
 export interface Toast {
@@ -100,9 +110,11 @@ export interface Toast {
 interface AppState {
   ready: boolean;
   index: CaseMeta[];
-  doc: CaseDoc;
+  doc: Case;
   view: View;
   selectedId: string | null;
+  /** a photo on the board picked for the inspector; never set together with selectedId */
+  selectedPhoto: string | null;
   inspector: { open: boolean; tab: InspectorTab };
   railOpen: boolean;
   paletteOpen: boolean;
@@ -142,14 +154,31 @@ interface AppState {
   addNote: (x: number, y: number, text?: string, caseId?: string) => string;
   updateNote: (id: string, patch: Partial<NoteItem>, caseId?: string) => void;
   removeNote: (id: string, caseId?: string) => void;
-  addImage: (img: Omit<ImageItem, "id" | "createdAt">, location?: Entity, caseId?: string) => string;
+  addImage: (img: Omit<PhotoItem, "id" | "createdAt">, location?: Entity, caseId?: string) => string;
   removeImage: (id: string, caseId?: string) => void;
-  updateImage: (id: string, patch: Partial<Pick<ImageItem, "x" | "y">>, caseId?: string) => void;
+  /** `touch: false` stores the change without counting it as an edit (a hash worked out on opening). */
+  updateImage: (id: string, patch: Partial<Omit<PhotoItem, "id" | "createdAt" | "thumb">>, caseId?: string, touch?: boolean) => void;
   addEntity: (type: EntityType, value: string, opts?: { label?: string; linkTo?: string; x?: number; y?: number }) => string;
   removeEntities: (ids: string[]) => void;
   /** Put back what removeEntities took out, into the case it came from (used by the undo toast). */
   restoreEntities: (snap: RemovedSnapshot) => void;
   togglePin: (id: string) => void;
+
+  // 2.1: things a person marks by hand
+  addTag: (ids: string[], tag: string) => void;
+  removeTag: (ids: string[], tag: string) => void;
+  setTarget: (ids: string[], on: boolean) => void;
+  /** Hide entities on the board; the other views still list them. */
+  hideOnBoard: (ids: string[]) => void;
+  showOnBoard: (ids: string[] | "all") => void;
+  /** Draw a link by hand. Returns the link's id, or null when the two are already linked or cannot be. */
+  addLink: (source: string, target: string, label: string) => string | null;
+  renameLink: (id: string, label: string) => void;
+  /** Take out a hand-drawn link. Returns it, for undo. */
+  removeLink: (id: string) => LinkEdge | null;
+  /** Fold in entities found on this machine (a dropped file), with spots for them and a line in the log. */
+  addFound: (entities: Entity[], edges: Edge[], opts: { caseId?: string; positions?: Record<string, { x: number; y: number }>; activity?: string; entityId?: string }) => void;
+  selectPhoto: (id: string | null) => void;
 
   setInspector: (p: Partial<AppState["inspector"]>) => void;
   toggleRail: () => void;
@@ -187,7 +216,7 @@ const controllers = new Map<string, () => void>();
 const deleted = new Set<string>();
 // Copies of cases just left, held until their write comes up. A run event still queued ahead
 // of that write goes into the held copy; written to the stored one, the held copy would replace it.
-const parked = new Map<string, CaseDoc>();
+const parked = new Map<string, Case>();
 let saveTimer: number | undefined;
 // when the open case first changed since it was last written; undefined when it is saved
 let unsavedSince: number | undefined;
@@ -218,7 +247,7 @@ export const useApp = create<AppState>()((set, get) => {
   }
 
   /** Write a case out now, unless it is gone or there is nothing to write. */
-  function writeOut(doc: CaseDoc, pending: boolean): Promise<void> {
+  function writeOut(doc: Case, pending: boolean): Promise<void> {
     if (deleted.has(doc.id)) return Promise.resolve();
     if (doc.demo && !Object.keys(doc.entities).length) return Promise.resolve();
     if (!pending && !hasContent(doc)) return Promise.resolve();
@@ -232,7 +261,7 @@ export const useApp = create<AppState>()((set, get) => {
     });
   }
 
-  function upsertMeta(doc: CaseDoc) {
+  function upsertMeta(doc: Case) {
     if (deleted.has(doc.id)) return;
     const meta = metaOf(doc);
     // an empty untitled case does not deserve a slot in the list yet
@@ -250,7 +279,7 @@ export const useApp = create<AppState>()((set, get) => {
   }
 
   /** Apply a change to a case, wherever it lives. */
-  function mutateCase(caseId: string, fn: (d: CaseDoc) => CaseDoc) {
+  function mutateCase(caseId: string, fn: (d: Case) => Case) {
     if (deleted.has(caseId)) return;
     if (get().doc.id === caseId) {
       set((s) => ({ doc: fn(s.doc) }));
@@ -278,7 +307,7 @@ export const useApp = create<AppState>()((set, get) => {
     }).then((d) => d && upsertMeta(d));
   }
 
-  function mutateActive(fn: (d: CaseDoc) => CaseDoc) {
+  function mutateActive(fn: (d: Case) => Case) {
     mutateCase(get().doc.id, fn);
   }
 
@@ -419,11 +448,11 @@ export const useApp = create<AppState>()((set, get) => {
   // so a copy read before the case was last open can never replace what is open now.
   let openSeq = 0;
 
-  function openDoc(doc: CaseDoc): Promise<void> {
+  function openDoc(doc: Case): Promise<void> {
     openSeq++;
     const leaving = get().doc;
     const pending = cancelSave();
-    set((s) => ({ doc, selectedId: null, fitTick: s.fitTick + 1 }));
+    set((s) => ({ doc, selectedId: null, selectedPhoto: null, fitTick: s.fitTick + 1 }));
     writeLocal("lastCase", doc.id);
     return writeOut(leaving, pending);
   }
@@ -459,6 +488,7 @@ export const useApp = create<AppState>()((set, get) => {
     doc: blankCase(localId("case")),
     view: "board",
     selectedId: null,
+    selectedPhoto: null,
     inspector: { open: true, tab: "details" },
     railOpen: true,
     paletteOpen: false,
@@ -475,7 +505,7 @@ export const useApp = create<AppState>()((set, get) => {
       set({ index });
       const last = readLocalRaw("lastCase");
       if (last && index.some((m) => m.id === last)) {
-        const doc = await loadCase(last);
+        const doc: Case | undefined = await loadCase(last);
         if (doc) set((s) => ({ doc, fitTick: s.fitTick + 1 }));
       }
       set({ ready: true });
@@ -608,7 +638,7 @@ export const useApp = create<AppState>()((set, get) => {
     async duplicateCase(id) {
       const src = id === get().doc.id ? get().doc : await loadCase(id);
       if (!src) return;
-      const copy: CaseDoc = { ...structuredClone(src), id: localId("case"), name: `${src.name} copy`, createdAt: Date.now(), updatedAt: Date.now(), demo: undefined };
+      const copy: Case = { ...structuredClone(src), id: localId("case"), name: `${src.name} copy`, createdAt: Date.now(), updatedAt: Date.now(), demo: undefined };
       await saveCase(copy);
       upsertMeta(copy);
       await openDoc(copy);
@@ -672,7 +702,11 @@ export const useApp = create<AppState>()((set, get) => {
     },
 
     select(id) {
-      set((s) => ({ selectedId: id, inspector: id ? { ...s.inspector, open: true } : s.inspector }));
+      set((s) => ({ selectedId: id, selectedPhoto: null, inspector: id ? { ...s.inspector, open: true } : s.inspector }));
+    },
+
+    selectPhoto(id) {
+      set((s) => ({ selectedPhoto: id, selectedId: null, inspector: id ? { ...s.inspector, open: true, tab: "details" } : s.inspector }));
     },
 
     setView(view) {
@@ -710,7 +744,7 @@ export const useApp = create<AppState>()((set, get) => {
     addImage(img, location, caseId = get().doc.id) {
       const id = localId("img");
       mutateCase(caseId, (d) => {
-        let next: CaseDoc = { ...d, images: { ...d.images, [id]: { ...img, id, createdAt: Date.now(), locationId: location?.id } } };
+        let next: Case = { ...d, images: { ...d.images, [id]: { ...img, id, createdAt: Date.now(), locationId: location?.id } } };
         if (location) next = applyBatch(next, [location], []);
         return pushActivity(next, [act("image", location ? `Added ${img.name} and pinned its GPS position` : `Added ${img.name}`, { entityId: location?.id })]);
       });
@@ -723,10 +757,11 @@ export const useApp = create<AppState>()((set, get) => {
         delete images[id];
         return { ...d, images, updatedAt: Date.now() };
       });
+      if (get().selectedPhoto === id && get().doc.id === caseId) set({ selectedPhoto: null });
     },
 
-    updateImage(id, patch, caseId = get().doc.id) {
-      mutateCase(caseId, (d) => (d.images[id] ? { ...d, images: { ...d.images, [id]: { ...d.images[id], ...patch } }, updatedAt: Date.now() } : d));
+    updateImage(id, patch, caseId = get().doc.id, touch = true) {
+      mutateCase(caseId, (d) => (d.images[id] ? { ...d, images: { ...d.images, [id]: { ...d.images[id], ...patch } }, updatedAt: touch ? Date.now() : d.updatedAt } : d));
     },
 
     addEntity(type, value, opts = {}) {
@@ -734,7 +769,7 @@ export const useApp = create<AppState>()((set, get) => {
       const e: Entity = { id, type, value: value.trim(), label: opts.label?.trim() || value.trim(), source: "Added by hand", confidence: "unverified", method: "added by hand", depth: 0 };
       mutateActive((d) => {
         let next = applyBatch(d, [e], []);
-        if (opts.linkTo && next.entities[opts.linkTo]) next = applyBatch(next, [], [{ id: edgeId(opts.linkTo, id), source: opts.linkTo, target: id, label: "linked by hand" }]);
+        if (opts.linkTo && next.entities[opts.linkTo] && opts.linkTo !== id) next = withLink(next, opts.linkTo, id, "linked by hand");
         if (opts.x != null && opts.y != null) next = { ...next, positions: { ...next.positions, [id]: { x: opts.x, y: opts.y } } };
         return pushActivity(next, [act("manual", `Added ${e.label} by hand`, { entityId: id })]);
       });
@@ -749,18 +784,98 @@ export const useApp = create<AppState>()((set, get) => {
 
     restoreEntities(snap) {
       mutateCase(snap.caseId, (d) => {
-        const next = applyBatch(d, snap.entities, snap.edges);
-        return {
+        // applyBatch keeps engine links only; hand-drawn ones go back as they were
+        const engine = snap.edges.filter((ed) => !isManual(ed));
+        const hand = snap.edges.filter((ed) => isManual(ed));
+        let next = applyBatch(d, snap.entities, engine);
+        const edges = { ...next.edges };
+        for (const ed of hand) if (next.entities[ed.source] && next.entities[ed.target] && !edges[ed.id] && !linkBetween(next, ed.source, ed.target)) edges[ed.id] = ed;
+        next = {
           ...next,
+          edges,
           positions: { ...snap.positions, ...next.positions },
           pinned: Array.from(new Set([...next.pinned, ...snap.pinned])),
           seedId: next.seedId ?? snap.seedId,
         };
+        return restoreMarks(next, snap.marks);
       });
     },
 
     togglePin(id) {
       mutateActive((d) => ({ ...d, pinned: d.pinned.includes(id) ? d.pinned.filter((p) => p !== id) : [...d.pinned, id] }));
+    },
+
+    addTag(ids, tag) {
+      const t = cleanTag(tag);
+      if (!t || !ids.length) return;
+      mutateActive((d) => withTags(d, ids, [t]));
+    },
+
+    removeTag(ids, tag) {
+      if (!ids.length) return;
+      mutateActive((d) => withTags(d, ids, [], [tag]));
+    },
+
+    setTarget(ids, on) {
+      if (!ids.length) return;
+      mutateActive((d) => {
+        const next = withTargets(d, ids, on);
+        if (next === d) return d;
+        const one = ids.length === 1 ? d.entities[ids[0]]?.label : undefined;
+        const text = on ? `Marked ${one ?? plural(ids.length, "result")} as a target` : `${one ?? plural(ids.length, "result")} no longer marked as a target`;
+        return pushActivity(next, [act("manual", text, { entityId: ids.length === 1 ? ids[0] : undefined })]);
+      });
+    },
+
+    hideOnBoard(ids) {
+      if (!ids.length) return;
+      mutateActive((d) => withHidden(d, ids, true));
+      if (get().selectedId && ids.includes(get().selectedId!) && get().view === "board") set({ selectedId: null });
+    },
+
+    showOnBoard(ids) {
+      mutateActive((d) => (ids === "all" ? (d.hidden?.length ? { ...d, hidden: [], updatedAt: Date.now() } : d) : withHidden(d, ids, false)));
+    },
+
+    addLink(source, target, label) {
+      const d = get().doc;
+      if (source === target || !d.entities[source] || !d.entities[target]) return null;
+      const existing = linkBetween(d, source, target);
+      if (existing && !isManual(existing)) return null;
+      const id = existing?.id ?? manualEdgeId(source, target);
+      mutateActive((doc) => {
+        const next = withLink(doc, source, target, label);
+        if (next === doc || existing) return next;
+        return pushActivity(next, [act("manual", `Linked ${doc.entities[source].label} and ${doc.entities[target].label} by hand`, { entityId: source })]);
+      });
+      return id;
+    },
+
+    renameLink(id, label) {
+      mutateActive((d) => {
+        const ed = d.edges[id];
+        return ed ? withLink(d, ed.source, ed.target, label) : d;
+      });
+    },
+
+    removeLink(id) {
+      const ed = get().doc.edges[id];
+      if (!ed) return null;
+      mutateActive((d) => withoutLink(d, id));
+      return ed;
+    },
+
+    addFound(entities, edges, opts) {
+      const caseId = opts.caseId ?? get().doc.id;
+      mutateCase(caseId, (d) => {
+        let next = applyBatch(d, entities, edges);
+        if (opts.positions) {
+          const free = Object.fromEntries(Object.entries(opts.positions).filter(([id]) => !d.positions[id]));
+          if (Object.keys(free).length) next = { ...next, positions: { ...next.positions, ...free } };
+        }
+        if (opts.activity) next = pushActivity(next, [act("manual", opts.activity, { entityId: opts.entityId })]);
+        return next;
+      });
     },
 
     setInspector(p) {

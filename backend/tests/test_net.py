@@ -417,3 +417,150 @@ async def test_a_malformed_address_is_a_fetch_error(url):
         with pytest.raises(FetchError) as caught:
             await net.get(url)
     assert caught.value.kind == "blocked"
+
+
+# ---------------------------------------------------------------- query strings and POST
+async def test_a_query_already_in_the_url_is_kept():
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return httpx.Response(200)
+
+    async with net(handler) as n:
+        await n.get("https://avatars.example/a.png?s=200&gravatarproxy=n")
+        await n.get("https://avatars.example/b.png?x-expires=1&x-signature=a%2Bb%3D")
+        await n.get("https://api.example/v1?fields=all", params={"key": "abc"})
+        await n.get("https://api.example/v2", params={"q": "ada quill"})
+    assert seen == [
+        "https://avatars.example/a.png?s=200&gravatarproxy=n",
+        "https://avatars.example/b.png?x-expires=1&x-signature=a%2Bb%3D",
+        "https://api.example/v1?fields=all&key=abc",
+        "https://api.example/v2?q=ada+quill",
+    ]
+
+
+async def test_post_sends_a_json_body_and_reads_the_answer():
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": 5})
+
+    async with net(handler) as n:
+        res = await n.post(
+            "https://rpc.example/?api=1",
+            json={"jsonrpc": "2.0", "id": 1, "method": "getBalance", "params": ["ada-quill"]},
+            headers={"Accept": "application/json", "content-type": "text/plain"},
+        )
+    assert res.ok and res.json()["result"] == 5
+    (request,) = seen
+    assert request.method == "POST" and str(request.url) == "https://rpc.example/?api=1"
+    assert request.headers["content-type"] == "application/json"
+    assert request.headers["accept"] == "application/json"
+    assert request.content == b'{"jsonrpc":"2.0","id":1,"method":"getBalance","params":["ada-quill"]}'
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://rpc.example/", "https://127.0.0.1/", "https://localhost/", "https://10.0.0.1/", "https://[::1]/", "https://exa\x00mple.com/"],
+)
+async def test_post_has_the_same_address_rules_as_get(url):
+    calls: list[httpx.Request] = []
+    async with net(lambda r: calls.append(r) or httpx.Response(200)) as n:
+        with pytest.raises(FetchError) as err:
+            await n.post(url, json={})
+    assert err.value.kind == "blocked" and calls == []
+
+
+async def test_post_never_follows_a_redirect():
+    calls: list[str] = []
+
+    def handler(request):
+        calls.append(f"{request.method} {request.url}")
+        return httpx.Response(307, headers={"location": "https://elsewhere.example/"})
+
+    async with net(handler) as n:
+        res = await n.post("https://rpc.example/", json={"a": 1})
+    assert res.status == 307 and res.redirects == [] and res.body == b""
+    assert calls == ["POST https://rpc.example/"]
+
+
+async def test_post_bodies_must_be_json_and_small():
+    calls: list[httpx.Request] = []
+    async with net(lambda r: calls.append(r) or httpx.Response(200)) as n:
+        for body in ({"a": object()}, {"a": float("nan")}, {"a": "x" * (net_module.MAX_POST_BODY + 1)}):
+            with pytest.raises(FetchError) as err:
+                await n.post("https://rpc.example/", json=body)
+            assert err.value.kind == "blocked"
+    assert calls == []
+
+
+async def test_post_answers_are_capped_and_have_a_deadline():
+    big = b"x" * (MAX_BODY * 2)
+    async with net(lambda r: httpx.Response(200, stream=Wire(big))) as n:
+        res = await n.post("https://rpc.example/", json={})
+    assert res.truncated and len(res.body) == MAX_BODY
+
+    async def slow(request):
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+
+    async with net(slow, cls=QuickNet) as n:
+        with pytest.raises(FetchError) as err:
+            await n.post("https://rpc.example/", json={})
+    assert err.value.kind == "timeout"
+
+
+async def test_post_shares_the_per_host_limit():
+    active = {"now": 0, "peak": 0}
+
+    async def handler(request):
+        active["now"] += 1
+        active["peak"] = max(active["peak"], active["now"])
+        await asyncio.sleep(0.02)
+        active["now"] -= 1
+        return httpx.Response(200)
+
+    async with net(handler) as n:
+        await asyncio.gather(*(n.post("https://rpc.example/", json={"i": i}) for i in range(12)))
+    assert active["peak"] <= net_module.PER_HOST
+
+
+async def test_post_checks_the_resolved_address():
+    resolved = []
+
+    async def resolve(host, port):
+        resolved.append(host)
+        return ["127.0.0.1"]
+
+    transport = direct_transport(httpx.Limits())
+    transport._pool._network_backend = PublicOnlyBackend(RecordingBackend(), resolve=resolve)  # noqa: SLF001
+    async with Net(Settings(timeout=5.0), Limiter(4), transport=transport) as n:
+        with pytest.raises(FetchError) as err:
+            await n.post("https://rebind.example/", json={})
+    assert err.value.kind == "blocked" and resolved == ["rebind.example"]
+
+
+async def test_post_goes_through_the_proxy_setting():
+    """The proxy the person set carries POST requests too: a local stand-in proxy sees the
+    CONNECT for the RPC host, and refusing it fails the request as a proxy error."""
+    lines: list[bytes] = []
+
+    async def proxy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        lines.append(await reader.readline())
+        writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with Net(Settings(timeout=5.0, proxy=f"http://127.0.0.1:{port}"), Limiter(4)) as n:
+            with pytest.raises(FetchError) as err:
+                await n.post("https://rpc.example/", json={})
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert lines and lines[0].startswith(b"CONNECT rpc.example:443 ")
+    assert err.value.kind == "proxy"

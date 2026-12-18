@@ -611,3 +611,58 @@
   border: 1px dashed var(--mint-3);
   border-radius: var(--r-panel);
 }
+
+/* ---------------- 2.1: targets, hand-drawn links, drawing a link ---------------- */
+
+/* a target keeps a dashed mint ring at any zoom: it is the thing the case is about */
+.vn[data-target] .vn-card,
+.vn[data-target] .vn-far-tile {
+  outline: 1px dashed var(--mint-line);
+  outline-offset: 4px;
+}
+.vn[data-target] .vn-far-tile {
+  outline-width: calc(1.25px / var(--z, 1));
+  outline-offset: calc(4px / var(--z, 1));
+}
+
+/* drawn by hand: a dashed wire, so it never reads as something a source found */
+.wire-hand {
+  stroke: var(--ink-4);
+  stroke-dasharray: calc(5px / var(--z, 1)) calc(4px / var(--z, 1));
+}
+.wire-new .wire-hand {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+.wire[data-hand][data-lit] .wire-hand {
+  stroke: var(--mint-line);
+}
+.wire[data-hand][data-hover] .wire-hand {
+  stroke: var(--ink-2);
+}
+.wire[data-hand] .wire-hit {
+  cursor: context-menu;
+}
+
+.link-draft line {
+  stroke: var(--mint-2);
+  stroke-width: calc(1.25px / var(--z, 1));
+  stroke-dasharray: calc(5px / var(--z, 1)) calc(4px / var(--z, 1));
+}
+.link-draft rect {
+  fill: var(--mint);
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(clamp(1, calc(1 / var(--z, 1)), 2.6));
+}
+[data-linking] .board-flow .react-flow__pane,
+[data-linking] .board-flow .react-flow__node {
+  cursor: crosshair;
+}
+[data-linking] .board-flow .react-flow__node-entity:hover .vn-card,
+[data-linking] .board-flow .react-flow__node-entity:hover .vn-far-tile {
+  border-color: var(--mint-2);
+  box-shadow:
+    0 0 0 1px var(--mint-2),
+    0 0 30px -10px rgba(78, 139, 95, 0.9);
+}

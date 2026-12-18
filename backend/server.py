@@ -1,9 +1,14 @@
 """Start the Vantage backend.
 
-The desktop app runs the frozen build as a sidecar:
-    vantage-backend --port 49152 --token <random> --parent-pid <app pid> --data-dir <dir>
+The desktop app runs the frozen build as a sidecar, with the token in its environment
+(a command line can be read by every local user, the environment only by the same user):
+    VANTAGE_TOKEN=<random> vantage-backend --port 49152 --parent-pid <app pid> --data-dir <dir>
 For development:
     python backend/server.py --dev        (port 8765, token "dev", Vite origins allowed)
+    python backend/server.py --token <t>  (any other token, for a quick run by hand)
+
+The token is taken out of the environment once read, so the programs the engine starts
+(tor) do not inherit it.
 
 It binds to 127.0.0.1 only. When started by the app it also exits as soon as the
 app is gone, either because the parent process died or because stdin (a pipe
@@ -27,6 +32,7 @@ import logging
 import stat
 import threading
 import time
+from collections.abc import MutableMapping
 from pathlib import Path
 
 if not getattr(sys, "frozen", False):
@@ -35,6 +41,7 @@ if not getattr(sys, "frozen", False):
 
 DEFAULT_PORT = 8765
 DEV_TOKEN = "dev"
+TOKEN_ENV = "VANTAGE_TOKEN"
 # written to stdin by the desktop app (src-tauri/src/backend.rs) when it stops the backend
 STOP_LINE = b"exit"
 
@@ -89,7 +96,7 @@ def resolve_options(argv: list[str] | None = None, env: dict[str, str] | None = 
     if port is None:
         port = DEFAULT_PORT
 
-    token = args.token or env.get("VANTAGE_TOKEN") or (DEV_TOKEN if args.dev else None)
+    token = args.token or env.get(TOKEN_ENV) or (DEV_TOKEN if args.dev else None)
     if not token:
         parser.error("a token is required: pass --token, set VANTAGE_TOKEN, or use --dev")
 
@@ -98,9 +105,27 @@ def resolve_options(argv: list[str] | None = None, env: dict[str, str] | None = 
     return config, args
 
 
+def forget_token(env: MutableMapping[str, str] | None = None) -> None:
+    """Drop the token from the environment once it has been read."""
+    (os.environ if env is None else env).pop(TOKEN_ENV, None)
+
+
 # ---------------------------------------------------------------- lifetime watchers
+def stop_children() -> None:
+    """Stop the tor this engine started, if any. os._exit skips the app's shutdown and the
+    interpreter's exit handlers, which would otherwise do it."""
+    tor = sys.modules.get("engine.tor")
+    if tor is None:
+        return
+    try:
+        tor.stop_all()
+    except Exception:
+        log.exception("could not stop tor")
+
+
 def _exit_now(reason: str) -> None:
     log.warning("shutting down: %s", reason)
+    stop_children()
     os._exit(0)
 
 
@@ -190,12 +215,24 @@ def watch_stdin() -> threading.Thread | None:
 
 
 # ---------------------------------------------------------------- main
-def main(argv: list[str] | None = None) -> None:
-    config, args = resolve_options(argv)
+# Loggers that would print every request URL at INFO. A keyed source may have to send its API
+# key in a query string, so they stay at WARNING even in --dev.
+QUIET_LOGGERS = ("httpx", "httpcore")
+
+
+def setup_logging(dev: bool) -> None:
     logging.basicConfig(
-        level=logging.INFO if args.dev else logging.WARNING,
+        level=logging.INFO if dev else logging.WARNING,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def main(argv: list[str] | None = None) -> None:
+    config, args = resolve_options(argv)
+    forget_token()
+    setup_logging(args.dev)
     if args.parent_pid:
         watch_parent(args.parent_pid)
     if not args.dev:

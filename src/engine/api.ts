@@ -5,7 +5,7 @@
 // (`backend_info` command). In a plain browser during development they come from
 // VITE_API / VITE_TOKEN, matching `python backend/server.py --dev`.
 
-import type { BackendSettings, Entity, Health, RunEvent, SourceInfo } from "./types";
+import type { BackendSettings, Entity, Health, KeysOverview, RunEvent, SourceInfo } from "./types";
 
 export interface BackendInfo {
   base: string;
@@ -183,6 +183,33 @@ export async function putSettings(s: Partial<BackendSettings>): Promise<BackendS
   const r = await call("/settings", { method: "PUT", body: JSON.stringify(s) });
   if (!r.ok) throw new Error(await errorText(r, `Settings were not saved (${r.status}).`));
   return r.json();
+}
+
+/** Key-based services and whether each key is set. Values never come back from the engine. */
+export async function fetchKeys(): Promise<KeysOverview> {
+  // long enough for the system to ask the person to unlock their keyring first
+  const r = await call("/keys", {}, 60000);
+  if (!r.ok) throw new Error(await errorText(r, `API keys could not be read (${r.status}).`));
+  const d = (await r.json()) as KeysOverview;
+  return { store: d.store, keys: Array.isArray(d.keys) ? d.keys : [] };
+}
+
+/**
+ * Save an API key in the system's credential store. Resolves with whether it is now set; throws
+ * the engine's reason when it refuses (bad value, no secure store, store locked). A longer timeout
+ * than other calls, because the system may ask the person to unlock their keyring first.
+ */
+export async function putKey(name: string, value: string): Promise<boolean | null> {
+  const r = await call(`/keys/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ value }) }, 60000);
+  if (!r.ok) throw new Error(await errorText(r, `The key was not saved (${r.status}).`));
+  return ((await r.json()) as { set: boolean | null }).set;
+}
+
+/** Remove an API key from the credential store. Removing a key that is not set is fine. */
+export async function deleteKey(name: string): Promise<boolean | null> {
+  const r = await call(`/keys/${encodeURIComponent(name)}`, { method: "DELETE" }, 60000);
+  if (!r.ok) throw new Error(await errorText(r, `The key was not removed (${r.status}).`));
+  return ((await r.json()) as { set: boolean | null }).set;
 }
 
 export interface InvestigateRequest {

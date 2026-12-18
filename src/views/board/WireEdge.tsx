@@ -1,8 +1,8 @@
 import { memo, useState } from "react";
-import { EdgeLabelRenderer, useInternalNode, type EdgeProps, type InternalNode } from "@xyflow/react";
+import { EdgeLabelRenderer, useInternalNode, useViewportStore, type EdgeProps, type InternalNode } from "@xyflow/react";
 import { cn } from "../../lib/cn";
 import { takeFreshEdge, useBoardUI } from "./boardStore";
-import type { WireEdgeT } from "./types";
+import { LOD_ZOOM, type WireEdgeT } from "./types";
 
 const JOINT = 5;
 const GAP = 3;
@@ -44,6 +44,8 @@ function WireEdgeView({ id, source, target, sourceX, sourceY, targetX, targetY, 
   });
   const [fresh] = useState(() => takeFreshEdge(id));
   const [hover, setHover] = useState(false);
+  const manual = !!data?.manual;
+  const far = useViewportStore((st) => st.transform[2] < LOD_ZOOM);
 
   const dx = t.cx - s.cx;
   const dy = t.cy - s.cy;
@@ -59,11 +61,14 @@ function WireEdgeView({ id, source, target, sourceX, sourceY, targetX, targetY, 
   const my = (y1 + y2) / 2;
   const d = `M${x1},${y1}L${x2},${y2}`;
   const label = data?.label;
+  // a link someone drew carries the words they gave it; up close they stay on show
+  const showLabel = !!label && (hover || (manual && !far && label !== "linked by hand"));
 
   return (
     <>
       <g
         className={cn("wire", fresh && "wire-new")}
+        data-hand={manual || undefined}
         data-lit={lit || undefined}
         data-hover={hover || undefined}
         data-dim={dim === 2 ? "hard" : dim === 1 ? "soft" : undefined}
@@ -71,13 +76,13 @@ function WireEdgeView({ id, source, target, sourceX, sourceY, targetX, targetY, 
         onMouseLeave={() => setHover(false)}
       >
         <path d={d} className="wire-hit" />
-        <path d={d} className="wire-path" pathLength={1} />
+        {manual ? <path d={d} className="wire-path wire-hand" /> : <path d={d} className="wire-path" pathLength={1} />}
         <rect x={mx - JOINT / 2} y={my - JOINT / 2} width={JOINT} height={JOINT} rx={1.2} className="wire-joint" />
       </g>
-      {hover && label && (
+      {showLabel && (
         <EdgeLabelRenderer>
           <div
-            className="wire-label rounded-chip px-2 py-[3px] text-small text-ink-2 floating"
+            className={cn("wire-label rounded-chip px-2 py-[3px] text-small floating", manual ? "text-ink" : "text-ink-2")}
             style={{ transformOrigin: "0 0", transform: `translate(${mx}px, ${my}px) scale(calc(1 / var(--z, 1))) translate(-50%, calc(-100% - 10px))` }}
           >
             {label}

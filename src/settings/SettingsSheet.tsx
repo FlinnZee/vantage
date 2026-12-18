@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ComponentType } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowsClockwise, Cpu, Database, Graph, Info, Plugs, Sparkle, X, type Icon } from "@phosphor-icons/react";
+import { ArrowsClockwise, Cpu, Database, Graph, Info, Key, Plugs, Sparkle, X, type Icon } from "@phosphor-icons/react";
 import { useApp } from "../store/app";
 import { cn } from "../lib/cn";
 import { IconButton, Kbd } from "../ui/controls";
@@ -10,6 +10,7 @@ import { useSettingsNav, type SettingsSection } from "./nav";
 import { useLaunchUpdateCheck, useUpdates } from "./updates";
 import { EngineSection } from "./sections/Engine";
 import { SourcesSection } from "./sections/Sources";
+import { KeysSection } from "./sections/Keys";
 import { AppearanceSection, InvestigationSection } from "./sections/General";
 import { UpdatesSection } from "./sections/Updates";
 import { DataSection } from "./sections/Data";
@@ -18,6 +19,7 @@ import { AboutSection } from "./sections/About";
 const SECTIONS: { id: SettingsSection; label: string; icon: Icon; view: ComponentType }[] = [
   { id: "engine", label: "Engine", icon: Cpu, view: EngineSection },
   { id: "sources", label: "Sources", icon: Plugs, view: SourcesSection },
+  { id: "keys", label: "API keys", icon: Key, view: KeysSection },
   { id: "investigation", label: "Investigation", icon: Graph, view: InvestigationSection },
   { id: "appearance", label: "Appearance and motion", icon: Sparkle, view: AppearanceSection },
   { id: "updates", label: "Updates", icon: ArrowsClockwise, view: UpdatesSection },
@@ -48,7 +50,8 @@ const FOCUSABLE = [
 
 function Sheet() {
   const section = useSettingsNav((s) => s.section);
-  const sourcesOff = useApp((s) => s.backend.sources.filter((x) => !x.enabled).length);
+  // active and paid sources are off until chosen, so only the ones the person turned off count here
+  const sourcesOff = useApp((s) => s.backend.sources.filter((x) => !x.enabled && !x.active && !x.paid).length);
   const engineStatus = useApp((s) => s.backend.status);
   const updateReady = useUpdates((s) => !!s.info?.hasUpdate);
   const panel = useRef<HTMLDivElement>(null);
@@ -136,6 +139,12 @@ function Sheet() {
         aria-label="Settings"
         tabIndex={-1}
         onKeyDown={onSheetKey}
+        // nothing is meant to scroll the sheet itself; focusing a field near an edge would
+        // otherwise slide the whole sheet sideways and cut off the section list
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (e.target === el && (el.scrollLeft || el.scrollTop)) el.scrollTo(0, 0);
+        }}
         initial={{ x: 56, opacity: 0, scale: 0.985 }}
         animate={{ x: 0, opacity: 1, scale: 1 }}
         exit={{ x: 40, opacity: 0, transition: { duration: 0.18, ease: [0.4, 0, 1, 1] } }}
@@ -194,7 +203,7 @@ function Sheet() {
 
         <div className="relative min-w-0 flex-1">
           <div className="absolute right-3 top-3 z-10">
-            <IconButton icon={X} label="Close settings" hint="Esc" size={30} onClick={close} />
+            <IconButton icon={X} label="Close settings" hint="Esc" size={30} tipSide="left" onClick={close} />
           </div>
           <div className="h-full overflow-y-auto overscroll-contain" role="tabpanel" aria-label={SECTIONS.find((s) => s.id === section)?.label}>
             <AnimatePresence mode="wait" initial={false}>

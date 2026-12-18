@@ -1,10 +1,11 @@
-"""GitHub: the public profile, and the email addresses in a user's recent public commits."""
+"""GitHub: the public profile, the email addresses in a user's recent public commits, and
+the user's public repositories and organisations."""
 from __future__ import annotations
 
 import re
 from collections import Counter
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from ..detect import validate
 from ..hosts import domain_from_url, http_url
@@ -39,8 +40,12 @@ def _check_github(res: Fetched) -> None:
     check_status(res, SOURCE)
 
 
-async def _get(ctx: Ctx, path: str, params: dict[str, Any] | None = None) -> Any | None:
-    res = await ctx.net.get(f"{API}{path}", params=params, headers=HEADERS)
+EVENTS_MAX_BYTES = 6 * 1024 * 1024
+
+
+async def _get(ctx: Ctx, path: str, params: dict[str, Any] | None = None, max_bytes: int | None = None) -> Any | None:
+    extra = {"max_bytes": max_bytes} if max_bytes else {}
+    res = await ctx.net.get(f"{API}{path}", params=params, headers=HEADERS, **extra)
     if res.status == 404:
         return None
     _check_github(res)
@@ -89,6 +94,7 @@ def profile_result(entity: Entity, data: dict[str, Any]) -> Result:
                     "login": login,
                     "bio": text_of(data.get("bio"), 300),
                     "company": text_of(data.get("company"), 120),
+                    "website": domain_from_url(text_of(data.get("blog"), 300) or ""),
                     "followers": data.get("followers"),
                     "public_repos": data.get("public_repos"),
                 },
@@ -104,7 +110,16 @@ def profile_result(entity: Entity, data: dict[str, Any]) -> Result:
     company = text_of(data.get("company"), 120)
     if company:
         org = company.lstrip("@").strip()
-        if org:
+        if company.startswith("@") and LOGIN.fullmatch(org):
+            # "@login" names a GitHub organisation: keyed by its page, like its own profile and
+            # memberships, so it never merges with an unrelated org of the same name
+            page = f"https://github.com/{org}"
+            out.link(
+                account,
+                Entity(type="org", value=page, label=org, props={"platform": "GitHub", "login": org}, confidence="confirmed", method="profile company field", url=page),
+                "works at",
+            )
+        elif org:
             out.link(
                 account,
                 Entity(type="org", value=org, label=org, confidence="confirmed", method="profile company field"),
@@ -250,7 +265,8 @@ async def github_emails(entity: Entity, ctx: Ctx) -> Result:
     login = login_of(entity)
     if login is None:
         raise SourceError("That is not a valid GitHub username.")
-    events = await _get(ctx, f"/users/{quote(login, safe='')}/events/public", params={"per_page": 100})
+    # 100 events of a busy account (push payloads with their commits) run past the default cap
+    events = await _get(ctx, f"/users/{quote(login, safe='')}/events/public", params={"per_page": 100}, max_bytes=EVENTS_MAX_BYTES)
     if not isinstance(events, list) or not events:
         return Result()
     found, heads = emails_from_events(events)
@@ -279,4 +295,186 @@ async def github_emails(entity: Entity, ctx: Ctx) -> Result:
             ),
             "commit email",
         )
+    return out
+
+
+# ---------------------------------------------------------------- repositories and organisations
+MAX_REPOS = 20
+REPO_PAGE = 30
+_REPO_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
+
+
+def repo_url(url: str) -> str | None:
+    """The repository's https URL as the repo type's value: host and path lowercased, no
+    trailing slash or .git (https://github.com/ada-quill/notes)."""
+    link = http_url(url)
+    if not link or not link.startswith("https://"):
+        return None
+    parts = urlsplit(link)
+    path = parts.path.rstrip("/")
+    if path.lower().endswith(".git"):
+        path = path[:-4]
+    segments = [p for p in path.split("/") if p]
+    if len(segments) < 2:
+        return None
+    return f"https://{(parts.hostname or '').lower()}/{'/'.join(segments).lower()}"
+
+
+def yes_no(value: Any) -> str | None:
+    return ("yes" if value else "no") if isinstance(value, bool) else None
+
+
+def repo_entity(
+    platform: str,
+    url: str,
+    *,
+    owner: str,
+    name: str,
+    description: Any = None,
+    language: Any = None,
+    stars: Any = None,
+    forks: Any = None,
+    created: Any = None,
+    updated: Any = None,
+    fork: Any = None,
+    archived: Any = None,
+    method: str,
+) -> Entity | None:
+    """A repo entity (see the repo type in CONTRACTS_2_1.md); None when url is not a repository URL."""
+    value = repo_url(url)
+    if value is None:
+        return None
+    created_at, updated_at = iso_time(created), iso_time(updated)
+    times = []
+    if created_at:
+        times.append(TimePoint("Repository created", created_at))
+    if updated_at:
+        times.append(TimePoint("Last push", updated_at))
+    return Entity(
+        type="repo",
+        value=value,
+        label=f"{owner}/{name}",
+        props={
+            "platform": platform,
+            "owner": owner,
+            "name": name,
+            "description": text_of(description, 300),
+            "language": text_of(language, 40),
+            "stars": stars if isinstance(stars, int) and not isinstance(stars, bool) else None,
+            "forks": forks if isinstance(forks, int) and not isinstance(forks, bool) else None,
+            "created": created_at,
+            "updated": updated_at,
+            "fork": yes_no(fork),
+            "archived": yes_no(archived),
+        },
+        confidence="confirmed",
+        method=method,
+        url=value,
+        times=times,
+    )
+
+
+def pick_repos(rows: list[Any], newest: str = "pushed_at") -> list[dict[str, Any]]:
+    """The repositories worth showing: the user's own work first (newest push first), forks after."""
+    repos = [r for r in rows if isinstance(r, dict)]
+    repos.sort(key=lambda r: str(r.get(newest) or r.get("updated_at") or ""), reverse=True)
+    own = [r for r in repos if not r.get("fork")]
+    forks = [r for r in repos if r.get("fork")]
+    return (own + forks)[:MAX_REPOS]
+
+
+def github_repo(row: dict[str, Any]) -> Entity | None:
+    owner = str((row.get("owner") or {}).get("login") or "")
+    name = str(row.get("name") or "")
+    if not LOGIN.fullmatch(owner) or not _REPO_NAME.fullmatch(name):
+        return None
+    return repo_entity(
+        "GitHub",
+        str(row.get("html_url") or f"https://github.com/{owner}/{name}"),
+        owner=owner,
+        name=name,
+        description=row.get("description"),
+        language=row.get("language"),
+        stars=row.get("stargazers_count"),
+        forks=row.get("forks_count"),
+        created=row.get("created_at"),
+        updated=row.get("pushed_at"),
+        fork=row.get("fork"),
+        archived=row.get("archived"),
+        method="GitHub API",
+    )
+
+
+def org_entity(
+    platform: str,
+    login: str,
+    *,
+    url: str,
+    method: str,
+    value: str | None = None,
+    avatar: Any = None,
+    description: Any = None,
+    name: Any = None,
+) -> Entity:
+    """An organisation the user belongs to, keyed by value (its page on the platform, so it meets
+    the org's own profile and a GitHub profile's "@login" company field, and never an unrelated
+    org of the same name), or by login when no value is given."""
+    return Entity(
+        type="org",
+        value=value or login,
+        label=text_of(name, 120) or login,
+        props={"platform": platform, "login": login, "description": text_of(description, 300)},
+        confidence="confirmed",
+        method=method,
+        url=url,
+        avatar=http_url(str(avatar or "")),
+    )
+
+
+@register(
+    "github_repos",
+    "GitHub repositories",
+    {"username"},
+    "Public repositories the user owns and the organisations they show on their GitHub profile",
+    when=_is_login,
+)
+async def github_repos(entity: Entity, ctx: Ctx) -> Result:
+    login = login_of(entity)
+    if login is None:
+        raise SourceError("That is not a valid GitHub username.")
+    path = f"/users/{quote(login, safe='')}"
+    # newest push first; a repository listing is ~6 KB each, so one page of 30 stays well
+    # under the size cap
+    rows = await _get(ctx, f"{path}/repos", params={"type": "owner", "sort": "pushed", "per_page": REPO_PAGE})
+    if rows is None:  # no such user
+        return Result()
+    orgs = await _get(ctx, f"{path}/orgs", params={"per_page": 100})
+    out = Result()
+    account = out.link(entity, github_account(login), "account")
+    shown = pick_repos(rows if isinstance(rows, list) else [])
+    for row in shown:
+        repo = github_repo(row)
+        if repo is not None:
+            out.link(account, repo, "owns")
+    for row in orgs if isinstance(orgs, list) else []:
+        org_login = str((row or {}).get("login") or "") if isinstance(row, dict) else ""
+        if not LOGIN.fullmatch(org_login):
+            continue
+        out.link(
+            account,
+            org_entity(
+                "GitHub",
+                org_login,
+                url=f"https://github.com/{org_login}",
+                value=f"https://github.com/{org_login}",
+                avatar=row.get("avatar_url"),
+                description=row.get("description"),
+                method="public organisation membership on GitHub",
+            ),
+            "member of",
+        )
+    if len(out.entities) == 1:  # the account alone says nothing the profile source does not
+        return Result()
+    if isinstance(rows, list) and len(rows) > len(shown):
+        out.note = f"Showing the {len(shown)} most recently pushed repositories"
     return out

@@ -1,8 +1,8 @@
 import { memo } from "react";
 import { Panel, useReactFlow, useViewportStore } from "@xyflow/react";
-import { ArrowsClockwise, CornersOut, Crosshair, Minus, Plus } from "@phosphor-icons/react";
+import { ArrowsClockwise, CornersOut, Crosshair, MagnifyingGlass, Minus, Plus } from "@phosphor-icons/react";
 import { IconButton, Tip } from "../../ui/controls";
-import { useBoardUI } from "./boardStore";
+import { openFind, useBoardUI } from "./boardStore";
 
 const ZOOM_MS = { duration: 260 };
 
@@ -11,6 +11,7 @@ function DockView({ onFit, onTidy, empty }: { onFit: () => void; onTidy: () => v
   const rf = useReactFlow();
   const zoom = useViewportStore((s) => Math.round(s.transform[2] * 100));
   const focusMode = useBoardUI((s) => s.focusMode);
+  const finding = useBoardUI((s) => s.find.open);
 
   return (
     <Panel position="bottom-left" className="!m-3.5">
@@ -31,6 +32,15 @@ function DockView({ onFit, onTidy, empty }: { onFit: () => void; onTidy: () => v
         <IconButton icon={CornersOut} label="Fit to screen" hint="F" tipSide="right" size={30} disabled={empty} onClick={onFit} />
         <IconButton icon={ArrowsClockwise} label="Tidy the layout" tipSide="right" size={30} disabled={empty} onClick={onTidy} />
         <span className="my-1 h-px w-5 bg-wire" />
+        <IconButton
+          icon={MagnifyingGlass}
+          label={finding ? "Close the find bar" : "Find on this board"}
+          hint="Ctrl F"
+          tipSide="right"
+          size={30}
+          active={finding}
+          onClick={() => (finding ? useBoardUI.setState({ find: { open: false, query: "", types: [] }, hits: null }) : openFind())}
+        />
         <div className="relative">
           <IconButton
             icon={Crosshair}

@@ -31,7 +31,9 @@ Anything that lets someone harm a Vantage user or their machine, for example:
 - reaching the local lookup engine without its per-launch token, or from a web page or another
   program;
 - getting the engine to make requests to private, local or internal addresses (SSRF), or around
-  the proxy the user set;
+  the proxy the user set, or around Tor while **Route through Tor** is on;
+- a saved API key leaking: into a result, a log, an exported report or case file, or to any host
+  other than the service it belongs to;
 - running script in the app window or in an exported HTML report (XSS, CSP bypass);
 - a malicious website, profile, picture or case file that crashes Vantage, corrupts saved cases or
   reads files it should not;
@@ -48,15 +50,26 @@ Anything that lets someone harm a Vantage user or their machine, for example:
 
 ## Verifying a download
 
-Every release lists the SHA-256 checksum of each installer in its notes and in `SHA256SUMS.txt`.
-To check the file you downloaded on Windows, run this in PowerShell in your Downloads folder:
+Every release lists the SHA-256 checksum of each installer and package in its notes and in
+`SHA256SUMS.txt`, which is attached to the release.
+
+On Windows, run this in PowerShell in your Downloads folder:
 
 ```powershell
-Get-FileHash .\Vantage_2.0.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Vantage_2.1.0_x64-setup.exe -Algorithm SHA256
 ```
 
-The hash it prints must match the one in the release notes exactly. If it does not, do not run
-the file, and report it as above.
+The hash it prints must match the one in the release notes exactly.
+
+On Linux, download `SHA256SUMS.txt` into the same folder as the package and run:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
+
+It must print `OK` next to the file you downloaded.
+
+If a check fails, do not run or install the file, and report it as above.
 
 ## Safe harbour
 

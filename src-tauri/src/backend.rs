@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -28,6 +28,26 @@ use tauri_plugin_shell::ShellExt;
 const ENGINE_EXE: &str = "vantage-backend.exe";
 #[cfg(not(windows))]
 const ENGINE_EXE: &str = "vantage-backend";
+
+/// The Windows installer carries Tor (from the Tor Expert Bundle) in the
+/// engine's `tor` folder. The engine reads the path of the tor to use from
+/// this variable (see backend/engine/tor.py).
+const TOR_ENV: &str = "VANTAGE_TOR";
+#[cfg(windows)]
+const TOR_EXE: &str = "tor.exe";
+#[cfg(not(windows))]
+const TOR_EXE: &str = "tor";
+
+/// Where Homebrew installs tor. An app started from the Finder does not get
+/// the shell's PATH, so the engine's own PATH lookup would miss it. Elsewhere
+/// the engine's PATH lookup finds the distribution's tor by itself.
+#[cfg(target_os = "macos")]
+const SYSTEM_TORS: &[&str] = &["/opt/homebrew/bin/tor", "/usr/local/bin/tor"];
+#[cfg(not(target_os = "macos"))]
+const SYSTEM_TORS: &[&str] = &[];
+
+/// Where the engine reads its token from (see backend/server.py).
+const TOKEN_ENV: &str = "VANTAGE_TOKEN";
 
 /// Written to the backend's stdin to ask it to quit (see `_drain_stdin` in
 /// backend/server.py).
@@ -238,14 +258,19 @@ fn spawn<R: Runtime>(
 ) -> Result<Sidecar, Box<dyn std::error::Error>> {
     let data_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
+    let engine = engine_path(app)?;
+    let tor = bundled_tor(&engine).or_else(|| first_file(SYSTEM_TORS));
 
+    // The token goes to the engine through its environment rather than its
+    // command line: on Linux any local user can read another user's command
+    // lines (/proc/<pid>/cmdline), while the environment stays private to the
+    // user who started it (backend/server.py reads VANTAGE_TOKEN).
     let command = app
         .shell()
-        .command(engine_path(app)?)
+        .command(engine)
+        .env(TOKEN_ENV, &info.token)
         .arg("--port")
         .arg(info.port.to_string())
-        .arg("--token")
-        .arg(&info.token)
         .arg("--parent-pid")
         .arg(std::process::id().to_string())
         .arg("--data-dir")
@@ -257,6 +282,18 @@ fn spawn<R: Runtime>(
     // backend only answers that origin when asked to.
     #[cfg(debug_assertions)]
     let command = command.arg("--dev-origins");
+
+    // Hand the engine the Tor that ships with the app (or Homebrew's on
+    // macOS), unless the person has pointed VANTAGE_TOR at another one.
+    // Otherwise (the Linux packages) the engine looks for a `tor` on PATH.
+    let chosen = std::env::var_os(TOR_ENV).is_some_and(|value| !value.is_empty());
+    let command = match tor {
+        Some(tor) if !chosen => {
+            log::info!("tor for the engine: {}", tor.display());
+            command.env(TOR_ENV, tor)
+        }
+        _ => command,
+    };
 
     let (events, child) = command.spawn()?;
 
@@ -297,6 +334,26 @@ fn engine_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, Box<dyn std::e
         .into());
     }
     Ok(path)
+}
+
+/// The tor executable shipped with the app: in the engine's own `tor` folder
+/// (where the release build puts the Tor Expert Bundle), or in a `tor`
+/// resource folder next to the engine's. None when the app carries no Tor.
+fn bundled_tor(engine_exe: &Path) -> Option<PathBuf> {
+    let engine_dir = engine_exe.parent()?;
+    let mut folders = vec![engine_dir.join("tor")];
+    if let Some(resources) = engine_dir.parent() {
+        folders.push(resources.join("tor"));
+    }
+    folders
+        .into_iter()
+        .map(|folder| folder.join(TOR_EXE))
+        .find(|path| path.is_file())
+}
+
+/// The first of these paths that is a file.
+fn first_file(paths: &[&str]) -> Option<PathBuf> {
+    paths.iter().map(PathBuf::from).find(|path| path.is_file())
 }
 
 /// Tauri canonicalises the app's own path, which on Windows yields the
@@ -436,6 +493,53 @@ mod tests {
         let port = free_port().unwrap();
         assert_ne!(port, 0);
         TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+    }
+
+    #[test]
+    fn bundled_tor_is_found_beside_the_engine() {
+        let root =
+            std::env::temp_dir().join(format!("vantage-tor-test-{}", random_token().unwrap()));
+        let engine_dir = root.join("engine");
+        let engine = engine_dir.join(ENGINE_EXE);
+        std::fs::create_dir_all(engine_dir.join("tor")).unwrap();
+        std::fs::write(&engine, b"").unwrap();
+
+        // nothing bundled: the engine falls back to a tor on PATH by itself
+        assert_eq!(bundled_tor(&engine), None);
+
+        // a separate `tor` resource folder next to the engine's
+        std::fs::create_dir_all(root.join("tor")).unwrap();
+        std::fs::write(root.join("tor").join(TOR_EXE), b"").unwrap();
+        assert_eq!(bundled_tor(&engine), Some(root.join("tor").join(TOR_EXE)));
+
+        // the engine's own tor folder (where the release build puts it) wins
+        std::fs::write(engine_dir.join("tor").join(TOR_EXE), b"").unwrap();
+        assert_eq!(
+            bundled_tor(&engine),
+            Some(engine_dir.join("tor").join(TOR_EXE))
+        );
+
+        // a folder with the program's name is not a program
+        std::fs::remove_file(engine_dir.join("tor").join(TOR_EXE)).unwrap();
+        std::fs::create_dir_all(engine_dir.join("tor").join(TOR_EXE)).unwrap();
+        assert_eq!(bundled_tor(&engine), Some(root.join("tor").join(TOR_EXE)));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn first_file_skips_what_is_missing() {
+        let root =
+            std::env::temp_dir().join(format!("vantage-first-file-{}", random_token().unwrap()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("tor");
+        std::fs::write(&file, b"").unwrap();
+        let missing = root.join("missing").to_string_lossy().into_owned();
+        let present = file.to_string_lossy().into_owned();
+        assert_eq!(first_file(&[&missing, &present]), Some(file));
+        assert_eq!(first_file(&[&missing]), None);
+        assert_eq!(first_file(&[]), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 

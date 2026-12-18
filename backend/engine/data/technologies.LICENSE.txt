@@ -1,0 +1,37 @@
+technologies.json
+
+Source: Wappalyzer 6.10.54, the npm package "wappalyzer" (published 2023-01-15), files
+categories.json and technologies/*.json. Its package.json declares the MIT License, author
+"Wappalyzer"; the package ships no licence file. The notice below is the project's LICENSE
+file, word for word, at the commit that built 6.10.54 ("Build v6.10.54",
+9456c161eff853bf0ed7d21b9656d6e0945005b4, 2023-01-16, as kept in the project history at
+https://github.com/HTTPArchive/wappalyzer). The project changed to GPL-3.0 on 2023-01-25
+(commit eab30f369), so later releases are GPL-3.0, and so is the community continuation
+(enthec/webappanalyzer), which is why Vantage does not bundle those.
+
+Vantage trimmed it to what can be checked from a page's headers, cookies, meta tags, script
+addresses, URL and HTML (the fields cats, headers, cookies, meta, html, scriptSrc, url,
+implies, requires, requiresCategory and excludes), kept every technology those imply or
+require, and stored the category names and priorities alongside. The patterns themselves
+are unchanged.
+
+Copyright 2008 Wappalyzer
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

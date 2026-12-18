@@ -31,8 +31,8 @@ export const STEPS: { title: string; body: ReactNode }[] = [
     title: "Lookups leave by your route.",
     body: (
       <>
-        Every lookup, and every profile picture, goes out through the proxy you set: http, https, socks5 or socks5h. For Tor, use <Ident>socks5h://127.0.0.1:9050</Ident>, or 9150
-        with Tor Browser. Web requests are HTTPS only, follow at most three redirects, and never reach private or local addresses. With no proxy, DNS lookups use your
+        Every lookup, and every profile picture, goes out through the proxy you set: http, https, socks5 or socks5h. For Tor, switch on Route through Tor and the engine
+        starts Tor itself, or use <Ident>socks5h://127.0.0.1:9050</Ident>, or 9150 with Tor Browser. Web requests are HTTPS only, follow at most three redirects, and never reach private or local addresses. With no proxy, DNS lookups use your
         system's resolver; with one, they go over HTTPS through it.
       </>
     ),
@@ -57,7 +57,7 @@ export const LABELS = {
       <b>The lookup engine.</b> <Ident>127.0.0.1</Ident>, random port, launch token.
     </>
   ),
-  offline: () => <b>Four sources that never touch the network.</b>,
+  offline: () => <b>The sources that never touch the network.</b>,
   route: (tor: boolean) => (
     <>
       <b>Your route.</b> {tor ? <Ident>{TOR}</Ident> : "Direct"}
@@ -65,7 +65,7 @@ export const LABELS = {
   ),
   online: () => (
     <>
-      <b>18 online sources.</b> Web requests over HTTPS only.
+      <b>The online sources.</b> Web requests over HTTPS only.
     </>
   ),
   boundary: () => <span className="arch-computer">This computer</span>,

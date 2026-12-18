@@ -19,11 +19,22 @@ export const ENTITY_TYPES = [
   "wallet",
   "discord",
   "image",
+  // 2.1. What each one's value and props hold is written down in CONTRACTS_2_1.md.
+  "certificate",
+  "asn",
+  "hash",
+  "transaction",
+  "post",
+  "paste",
+  "snapshot",
+  "file",
+  "repo",
+  "pgp_key",
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
 /** Types a person can type into the search hub ("auto" lets Vantage decide). */
-export const SEARCHABLE: EntityType[] = ["email", "username", "name", "phone", "domain", "ip", "crypto", "discord"];
+export const SEARCHABLE: EntityType[] = ["email", "username", "name", "phone", "domain", "ip", "asn", "crypto", "hash", "discord"];
 export type InputKind = "auto" | (typeof SEARCHABLE)[number];
 
 export type Severity = "info" | "low" | "medium" | "high" | "critical";
@@ -101,6 +112,51 @@ export interface SourceInfo {
   /** false for sources that run entirely on this machine (phone parsing, name permutations, Discord ID decoding) */
   network: boolean;
   enabled: boolean;
+  /** the API key this source needs (a name from GET /keys), or null for keyless sources */
+  needs_key: string | null;
+  /** touches the target itself beyond ordinary public lookups (e.g. subdomain brute force); off until turned on */
+  active: boolean;
+  /** spends paid API credits on each lookup; off until turned on (absent from engines before 2.1) */
+  paid?: boolean;
+  /**
+   * takes domains that are ENS names (ending in .eth); other sources refuse them, and email
+   * addresses at them when they reach the network (absent from engines before 2.1)
+   */
+  takes_ens?: boolean;
+  /** the chains a crypto source answers for; null or absent when it takes any address */
+  chains?: string[] | null;
+}
+
+/**
+ * Where API keys are kept. When `available` is false, keys cannot be saved and `message` says why.
+ * When it is true, `message` is set only if the store could not be read just now (for example, a
+ * keyring that is still locked); the keys it could not check then have `set: null`.
+ */
+export interface KeyStore {
+  available: boolean;
+  /** e.g. "Windows Credential Manager" */
+  name: string | null;
+  message: string | null;
+}
+
+/** One key-based service from GET /keys. The value itself is never sent back. */
+export interface KeyInfo {
+  name: string;
+  /** who issues the key, e.g. "Shodan" */
+  service: string;
+  /** what having the key adds, one sentence */
+  adds: string;
+  /** where to get a key, plain text */
+  where: string;
+  /** null when the key store could not be asked (for example, it is locked) */
+  set: boolean | null;
+  /** the sources that use this key */
+  sources: { id: string; name: string }[];
+}
+
+export interface KeysOverview {
+  store: KeyStore;
+  keys: KeyInfo[];
 }
 
 export interface PlanItem {

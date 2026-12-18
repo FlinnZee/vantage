@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import email.utils
+import functools
+import html
 import re
+from collections.abc import Iterator
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -145,9 +148,78 @@ _TITLE = re.compile(r"<title[^>]{0,200}>([^<]{0,500})</title>", re.IGNORECASE)
 
 
 def html_title(text: str) -> str | None:
-    import html
-
     m = _TITLE.search(text)
     if not m:
         return None
     return text_of(html.unescape(m.group(1)), 200)
+
+
+def time_allowed(ctx: Ctx, budget: float) -> float:
+    """Seconds the runner gives a source registered with this budget (runner.MIN_BUDGET is 15)."""
+    return max(15.0, budget * ctx.settings.timeout)
+
+
+# ---------------------------------------------------------------- HTML scanning
+# Pages come from whoever runs the site being looked at. These scans take time in proportion to
+# the page, whatever it holds: no pattern here can backtrack over a long run of text.
+@functools.lru_cache(maxsize=32)
+def _tag_start(name: str) -> re.Pattern[str]:
+    return re.compile(rf"<{re.escape(name)}(?![\w-])", re.IGNORECASE)
+
+
+def html_tags(text: str, name: str, limit: int = 2000) -> Iterator[str]:
+    """Each <name ...> opening tag in text whose attributes fit in limit characters, in order.
+    A tag inside another one's angle brackets is part of that one, as a browser reads it."""
+    close = -1
+    taken = 0
+    for m in _tag_start(name).finditer(text):
+        if m.start() < taken:
+            continue
+        if close < m.end():
+            close = text.find(">", m.end())
+            if close < 0:
+                return
+        if close - m.end() <= limit:
+            taken = close + 1
+            yield text[m.start() : taken]
+
+
+# the lookbehind keeps a scan from starting again inside a name it already failed on
+_ATTR = re.compile(r"""(?<![\w:.-])([a-zA-Z_:][\w:.-]{0,59})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""")
+
+
+def tag_attrs(tag: str) -> dict[str, str]:
+    """name -> unescaped value for the attributes of one tag (first one wins), names lowercased."""
+    out: dict[str, str] = {}
+    for m in _ATTR.finditer(tag):
+        key = m.group(1).lower()
+        if key not in out:
+            value = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else m.group(4)
+            out[key] = html.unescape(value or "")
+    return out
+
+
+def inner_html(text: str, opening: str, close: str, limit: int, *, start: int = 0, attrs: int = 300) -> tuple[str, int] | None:
+    """(what lies between the end of the first opening tag that starts with the literal `opening`
+    and the next `close`, where the scan stopped) or None. The tag's own attributes may take attrs
+    characters and the content limit characters. str.find only, and each find resumes where the
+    last one ended, so a page full of unclosed tags still takes linear time."""
+    gt = end = -1
+    pos = start
+    while True:
+        at = text.find(opening, pos)
+        if at < 0:
+            return None
+        after = at + len(opening)
+        if gt < after:
+            gt = text.find(">", after)
+            if gt < 0:
+                return None
+        if gt - after <= attrs:
+            if end <= gt:
+                end = text.find(close, gt + 1)
+                if end < 0:
+                    return None
+            if end - gt - 1 <= limit:
+                return text[gt + 1 : end], end + len(close)
+        pos = after
