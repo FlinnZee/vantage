@@ -27,6 +27,10 @@ export interface LabelPos {
 export interface ArchHandle {
   setProgress(p: number): void;
   setRoute(route: "direct" | "tor", instant: boolean): void;
+  /** degrees added to the camera's direction: the pointer's lean and a drag */
+  setOrbit(azimuth: number, elevation: number): void;
+  /** on screen in a visible tab: it renders only then, and step 3's packets run only then */
+  setLive(live: boolean): void;
   resize(): void;
   dispose(): void;
 }
@@ -49,33 +53,62 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 type Faded = { setOpacity(o: number): void };
 
-export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: Record<LabelId, LabelPos>) => void }): ArchHandle {
+/** Gives the main thread back between the phases of building the scene. */
+const pause = (): Promise<void> => {
+  const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  return s?.yield ? s.yield() : new Promise((r) => setTimeout(r, 0));
+};
+
+/**
+ * Builds the scene in short phases, yielding between them, so building it never
+ * holds up a scroll. Resolves to null if `signal` aborts on the way.
+ */
+export async function mount(
+  canvas: HTMLCanvasElement,
+  { onLabels, signal }: { onLabels: (l: Record<LabelId, LabelPos>) => void; signal: AbortSignal },
+): Promise<ArchHandle | null> {
+  // everything this scene creates, so dispose can free it; the app's shared tile geometry and icon textures stay
+  const owned: { dispose(): void }[] = [];
+  const own = <T extends { dispose(): void }>(x: T): T => {
+    owned.push(x);
+    return x;
+  };
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
+  const drop = () => {
+    owned.forEach((x) => x.dispose());
+    renderer.dispose();
+    renderer.forceContextLoss();
+    return null;
+  };
+  /** yields, and says whether to stop */
+  const gone = async () => {
+    await pause();
+    return signal.aborted;
+  };
+  if (await gone()) return drop();
 
   const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
+  const pmrem = own(new THREE.PMREMGenerator(renderer));
   const room = new RoomEnvironment();
-  const env = pmrem.fromScene(room, 0.04);
+  const env = own(pmrem.fromScene(room, 0.04));
   room.dispose();
   scene.environment = env.texture;
   scene.add(new THREE.AmbientLight(0xffffff, 0.5));
   const sun = new THREE.DirectionalLight(0xffffff, 1.35);
   sun.position.set(-4, 9, 6);
   scene.add(sun);
-
-  // everything this scene creates, so dispose can free it; the app's shared tile geometry and icon textures stay
-  const owned: { dispose(): void }[] = [env, pmrem];
-  const own = <T extends { dispose(): void }>(x: T): T => {
-    owned.push(x);
-    return x;
-  };
+  if (await gone()) return drop();
 
   let frame = 0;
+  let live = true;
+  /** false until the scene is whole: a texture that arrives early waits for it */
+  let built = false;
+  // off screen, or not built yet, nothing is drawn; coming back draws the current state
   const requestRender = () => {
-    if (!frame) frame = requestAnimationFrame(render);
+    if (live && built && !frame) frame = requestAnimationFrame(render);
   };
 
   // ---------------------------------------------------------------- ground
@@ -184,6 +217,8 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     ipMat.opacity = o;
   };
 
+  if (await gone()) return drop();
+
   const OFFLINE_X = [-2.25, -1.6, -0.95, -0.3];
   const offline = [Phone, DiscordLogo, EnvelopeSimple, IdentificationCard].map((I, i) => slab(0.55, 0.55, iconMat(I), V(OFFLINE_X[i], 0.16, -1.62)));
 
@@ -201,9 +236,13 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     m.uniforms.uEdge.value.copy(edge);
     return m;
   };
-  // one material per tile: each column fades in on its own
-  const onlineMats = ONLINE.map((_, i) => markMat(ONLINE_KINDS[i] ?? "domain", MARK, EDGE));
-  const online = ONLINE.map((at, i) => slab(0.5, 0.5, onlineMats[i], at));
+  if (await gone()) return drop();
+  // one material per tile: each column fades in on its own; built a few at a time
+  const online: (THREE.Group & Faded)[] = [];
+  for (let i = 0; i < ONLINE.length; i++) {
+    online.push(slab(0.5, 0.5, markMat(ONLINE_KINDS[i] ?? "domain", MARK, EDGE), ONLINE[i]));
+    if (i % 3 === 2 && (await gone())) return drop();
+  }
   const litFace = markMat(ONLINE_KINDS[LIT] ?? "domain", MINT, MINT);
   const litTile = new THREE.Mesh(tileGeometries().face, litFace);
   litTile.rotation.x = -Math.PI / 2;
@@ -221,6 +260,8 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   // GitHub's release list: the update check leaves through the engine and the route, like a lookup
   const UPDATE = V(ROUTE_X, 0.16, 2.25);
   const update = slab(0.5, 0.5, plainMat(true), UPDATE);
+
+  if (await gone()) return drop();
 
   // ---------------------------------------------------------------- wires and joints
 
@@ -321,7 +362,19 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   boundary.computeLineDistances();
   scene.add(boundary);
 
-  // ---------------------------------------------------------------- the packet
+  // ---------------------------------------------------------------- the packets
+
+  // while step 3 shows, lookups keep leaving: three signals loop along the route
+  const loops = [0, 0.6, 1.2].map(() => {
+    const mat = own(new THREE.MeshBasicMaterial({ color: MINT, transparent: true }));
+    const m = new THREE.Mesh(own(new THREE.BoxGeometry(0.14, 0.14, 0.14)), mat);
+    const glow = new THREE.Sprite(own(new THREE.SpriteMaterial({ map: glowTexture(), color: MINT, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
+    glow.scale.set(0.7, 0.7, 1);
+    m.add(glow);
+    m.visible = false;
+    scene.add(m);
+    return { m, mat, glow };
+  });
 
   const packet = new THREE.Mesh(own(new THREE.BoxGeometry(0.18, 0.18, 0.18)), own(new THREE.MeshBasicMaterial({ color: MINT })));
   const packetGlow = new THREE.Sprite(own(new THREE.SpriteMaterial({ map: glowTexture(), color: MINT, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
@@ -344,17 +397,48 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
   const target = V(0.9, 0, 0);
   // from the front right and well above, so the long row runs diagonally and the scene fills the frame
-  camera.position.copy(target).addScaledVector(V(6, 7.2, 6.3).normalize(), 30);
-  camera.lookAt(target);
-  camera.updateMatrixWorld();
+  const HOME = V(6, 7.2, 6.3);
+  const AZ = Math.atan2(HOME.x, HOME.z);
+  const EL = Math.atan2(HOME.y, Math.hypot(HOME.x, HOME.z));
+  const DEG = Math.PI / 180;
+  // Each step frames its part of the story from a slightly different side, as
+  // offsets from that direction: [p, azimuth, elevation (degrees), zoom].
+  const SHOTS: [number, number, number, number][] = [
+    [0, -10, 4, 1.15],
+    [0.25, -3, 0, 1],
+    [0.5, 8, -3, 1],
+    [0.75, 12, -5, 1.02],
+    [1, 12, -5, 1.02],
+  ];
+  let orbitAz = 0;
+  let orbitEl = 0;
+  function aim() {
+    let k = 0;
+    while (k < SHOTS.length - 2 && p > SHOTS[k + 1][0]) k++;
+    const [p0, a0, e0, z0] = SHOTS[k];
+    const [p1, a1, e1, z1] = SHOTS[k + 1];
+    const t = ss(p0, p1, p);
+    const az = AZ + (a0 + (a1 - a0) * t + orbitAz) * DEG;
+    const el = EL + (e0 + (e1 - e0) * t + orbitEl) * DEG;
+    camera.position.set(target.x + 30 * Math.cos(el) * Math.sin(az), target.y + 30 * Math.sin(el), target.z + 30 * Math.cos(el) * Math.cos(az));
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    camera.zoom = z0 + (z1 - z0) * t;
+    fit();
+  }
 
   // what must fit on screen: every object, from the edge of this computer to the last source
   const BOUNDS = { x: [-6.3, 8.3], z: [-2.5, 2.6], y: [0, 0.5] };
 
-  function fit() {
-    const w = canvas.clientWidth || 1;
-    const h = canvas.clientHeight || 1;
+  let w = 1;
+  let h = 1;
+  function size() {
+    w = canvas.clientWidth || 1;
+    h = canvas.clientHeight || 1;
     renderer.setSize(w, h, false);
+  }
+  /** the frustum that keeps everything in the frame, from where the camera is now */
+  function fit() {
     const right = V(0, 0, 0).setFromMatrixColumn(camera.matrixWorld, 0);
     const up = V(0, 0, 0).setFromMatrixColumn(camera.matrixWorld, 1);
     let x0 = Infinity;
@@ -413,10 +497,11 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     return pts[pts.length - 1].clone();
   }
 
-  function apply() {
-    // the icon becomes the two programs
-    camera.zoom = 1.15 - 0.15 * ss(0, 0.25, p);
-    camera.updateProjectionMatrix();
+  function apply(now: number) {
+    aim();
+    // the install rises off the plane, then becomes the two programs
+    const rise = ss(0, 0.06, p);
+    icon.scale.set(0.7 + 0.3 * rise, 0.02 + 0.98 * rise, 0.7 + 0.3 * rise);
     icon.setOpacity(1 - ss(0.1, 0.14, p));
     const split = ss(0.12, 0.27, p);
     const bump = Math.sin(split * Math.PI) * 0.34;
@@ -427,7 +512,7 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     engine.setOpacity(appear);
 
     // this computer
-    const drawn = lin(0.18, 0.28, p);
+    const drawn = lin(0.03, 0.12, p);
     boundary.geometry.setDrawRange(0, Math.floor(drawn * boundaryPts.length));
     boundary.visible = drawn > 0;
     offline.forEach((t, i) => {
@@ -455,9 +540,11 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     hops.forEach((h) => h.setOpacity(hopsIn));
     const wires = ss(0.38, 0.5, p);
     wEngineRoute.set(P.engineRight, P.routeLeft, wires);
-    wDirect.set(P.routeRight, P.panelEdge, wires, 1 - tor);
+    // a new route draws itself out over half a second; the old one fades
+    const redraw = clamp01((now - torStart) / 500);
+    wDirect.set(P.routeRight, P.panelEdge, wires * (torTarget === 0 ? redraw : 1), 1 - tor);
     const torPts = [P.routeRight, ...HOPS.map((h) => V(h.x, Y, h.z)), P.panelEdge];
-    wTor.forEach((w, i) => w.set(torPts[i], torPts[i + 1], wires, tor));
+    wTor.forEach((w, i) => w.set(torPts[i], torPts[i + 1], wires * (torTarget === 1 ? clamp01(redraw * 4 - i) : 1), tor));
     wPanel.set(P.panelEdge, P.lit, wires);
 
     // one lookup goes out and comes back as data
@@ -506,6 +593,19 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     const upd = ss(0.88, 0.96, p);
     wUpdate.set(P.routeFront, V(UPDATE.x, Y, UPDATE.z - 0.3), upd);
     update.setOpacity(upd);
+
+    // step 3: lookups keep leaving by the route, one every 0.6s
+    const looping = live && p >= 0.5 && p < 0.75;
+    loops.forEach((l, i) => {
+      l.m.visible = looping;
+      if (!looping) return;
+      const f = ((now / 1000 + i * 0.6) % 1.8) / 1.8;
+      const a = Math.min(1, f / 0.12, (1 - f) / 0.14);
+      l.mat.opacity = a;
+      l.glow.material.opacity = a * 0.8;
+      l.m.position.copy(along(pts, f)).setY(0.36);
+    });
+    return looping || redraw < 1;
   }
 
   // ---------------------------------------------------------------- labels
@@ -526,7 +626,7 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     // to the left of the relays, clear of the sources
     hops: () => ({ of: hops.map((h) => ({ at: h.position, w: 0.42, d: 0.42 })), on: within([0.4, 0.8]) && tor > 0.5, place: "below", align: "end" }),
     online: () => ({ of: online.map((t) => ({ at: t.position, w: 0.5, d: 0.5 })), on: within([0.42, 0.8]), place: "above" }),
-    boundary: () => ({ point: V(-6.0, 0, -2.4), on: p > 0.26, place: "at" }),
+    boundary: () => ({ point: V(-6.0, 0, -2.4), on: p > 0.1, place: "at" }),
     update: () => ({ of: one(update, 0.5, 0.5), on: p > 0.95, place: "below" }),
   };
 
@@ -553,8 +653,6 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   }
 
   function labels() {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
     const out = {} as Record<LabelId, LabelPos>;
     for (const id of Object.keys(ANCHORS) as LabelId[]) {
       const { of, point, on, place, side, align } = ANCHORS[id]();
@@ -573,17 +671,32 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
 
   function render(now: number) {
     frame = 0;
+    let again = false;
     if (tor !== torTarget) {
       const k = clamp01((now - torStart) / 200);
       tor = torFrom + (torTarget - torFrom) * k;
-      if (k < 1) requestRender();
+      again = k < 1;
     }
-    apply();
+    if (apply(now)) again = true;
     renderer.render(scene, camera);
     labels();
+    if (again) requestRender();
   }
 
-  fit();
+  size();
+  aim();
+  // Compile the shaders one material at a time, yielding between them: where
+  // the browser cannot compile in parallel, all at once is one long task.
+  const firstOf = new Map<THREE.Material, THREE.Object3D>();
+  scene.traverse((o) => {
+    const m = (o as THREE.Mesh).material;
+    if (m && !Array.isArray(m) && !firstOf.has(m)) firstOf.set(m, o);
+  });
+  for (const o of firstOf.values()) {
+    renderer.compile(o, camera, scene);
+    if (await gone()) return drop();
+  }
+  built = true;
   requestRender();
   // icon textures are drawn a moment after they are asked for
   const settle = [60, 250, 700].map((ms) => window.setTimeout(requestRender, ms));
@@ -592,6 +705,17 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     setProgress(next) {
       if (next === p) return;
       p = next;
+      requestRender();
+    },
+    setOrbit(az, el) {
+      if (az === orbitAz && el === orbitEl) return;
+      orbitAz = az;
+      orbitEl = el;
+      requestRender();
+    },
+    setLive(on) {
+      live = on;
+      // a frame on the way back in: whatever changed meanwhile, and step 3's packets start or stop on it
       requestRender();
     },
     setRoute(r, instant) {
@@ -605,7 +729,7 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
       requestRender();
     },
     resize() {
-      fit();
+      size();
       requestRender();
     },
     dispose() {

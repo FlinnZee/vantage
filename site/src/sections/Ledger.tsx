@@ -1,4 +1,11 @@
-// What leaves the computer, and how: four ruled columns.
+// What leaves the computer, and how: four ruled columns. Once, as they come
+// into view, each column's rule is drawn in turn, like one wire ruled across the
+// ledger, and its items fade in under it.
+
+import { useEffect, useRef, type CSSProperties } from "react";
+import { useMedia } from "../lib/motion";
+import { reduced } from "../motion/play";
+import { onReveal } from "../motion/reveal";
 
 const COLUMNS: { title: string; rows: string[] }[] = [
   {
@@ -29,16 +36,33 @@ const COLUMNS: { title: string; rows: string[] }[] = [
 ];
 
 export function Ledger() {
+  const cols = useRef<HTMLDivElement>(null);
+  // side by side they are ruled as one; stacked, each column on its own
+  const wide = useMedia("(min-width: 1024px)");
+  useEffect(() => {
+    const el = cols.current;
+    if (!el) return;
+    const columns = [...el.querySelectorAll<HTMLElement>(".ledger-col:not([data-in])")];
+    const show = (c: HTMLElement, d: number) => {
+      c.style.setProperty("--d", `${d}ms`);
+      c.setAttribute("data-in", "");
+    };
+    if (reduced()) return columns.forEach((c) => show(c, 0));
+    const opts = { rootMargin: "0px", threshold: 0.4, dwell: 150 };
+    if (wide) return onReveal(el, opts, () => columns.forEach((c, i) => show(c, i * 150)));
+    const stops = columns.map((c) => onReveal(c, opts, () => show(c, 0)));
+    return () => stops.forEach((s) => s());
+  }, [wide]);
   return (
     <div className="ledger">
       <h3 className="h3">What leaves your computer</h3>
-      <div className="ledger-cols">
+      <div className="ledger-cols" ref={cols}>
         {COLUMNS.map((c) => (
-          <div key={c.title} className="ledger-col">
+          <div key={c.title} className="ledger-col" data-rv>
             <h4 className="h4">{c.title}</h4>
             <ul>
-              {c.rows.map((r) => (
-                <li key={r}>{r.includes(".vantage") ? withIdent(r, ".vantage") : r.includes("api.github.com") ? withIdent(r, "api.github.com") : r}</li>
+              {c.rows.map((r, j) => (
+                <li key={r} style={{ "--j": j } as CSSProperties}>{r.includes(".vantage") ? withIdent(r, ".vantage") : r.includes("api.github.com") ? withIdent(r, "api.github.com") : r}</li>
               ))}
             </ul>
           </div>

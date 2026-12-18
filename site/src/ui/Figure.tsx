@@ -2,8 +2,10 @@
 // crop is a window onto the full image, so the image keeps its natural size
 // ratio and the browser can pick the 1440 or 2880 file.
 
+import { useRef } from "react";
 import { cn } from "@app/lib/cn";
 import { FULL, SHOTS, shotUrl, type Crop, type ShotName } from "../data/shots";
+import { useReveal } from "../motion/reveal";
 
 interface Props {
   name: ShotName;
@@ -12,6 +14,10 @@ interface Props {
   crop?: Crop;
   caption?: boolean;
   className?: string;
+  /** rises into place once, as it comes into view */
+  rise?: boolean;
+  /** the shot rises out of a slot, like paper out of a printer */
+  slot?: boolean;
 }
 
 export function Shot({ name, width, crop = FULL, className }: Omit<Props, "caption">) {
@@ -33,11 +39,23 @@ export function Shot({ name, width, crop = FULL, className }: Omit<Props, "capti
   );
 }
 
-export function Figure({ name, width, crop, caption = true, className }: Props) {
+export function Figure({ name, width, crop, caption = true, className, rise, slot }: Props) {
   const shot = SHOTS[name];
+  const ref = useRef<HTMLElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
+  useReveal(ref);
+  useReveal(slotRef, { dwell: 150 });
+  const frame = <Shot name={name} width={width} crop={crop ?? shot.crop ?? FULL} />;
   return (
-    <figure className={cn("fig", className)}>
-      <Shot name={name} width={width} crop={crop ?? shot.crop ?? FULL} />
+    <figure className={cn("fig", rise && "rv-fig", className)} ref={rise ? ref : undefined} data-rv={rise || undefined}>
+      {slot ? (
+        <div className="shot-slot" ref={slotRef} data-rv>
+          {frame}
+          <span className="shot-slot-line" aria-hidden />
+        </div>
+      ) : (
+        frame
+      )}
       {caption && <figcaption className="small fig-cap">{shot.caption}</figcaption>}
     </figure>
   );

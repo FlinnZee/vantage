@@ -2,9 +2,12 @@
 // browsers without WebGL. Drawn top-down in the board's language: tiles, 1px
 // wires, joints, a dashed line for this computer and one lit path.
 
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "../lib/store";
 import { useMedia } from "../lib/motion";
+import { draw } from "../motion/play";
+import { onReveal } from "../motion/reveal";
+import { disarm, useArm } from "../motion/useArm";
 import { LABELS } from "./privacyCopy";
 
 type Box = [x: number, y: number, w: number, h: number];
@@ -131,10 +134,12 @@ const TALL: Layout = {
 
 const centre = (b: Box): Pt => [b[0] + b[2] / 2, b[1] + b[3] / 2];
 
-function Tile({ b, lit, dashed, children }: { b: Box; lit?: boolean; dashed?: boolean; children?: ReactNode }) {
+type Part = "window" | "engine" | "offline" | "route" | "hop" | "online" | "update";
+
+function Tile({ b, lit, dashed, part, children }: { b: Box; lit?: boolean; dashed?: boolean; part: Part; children?: ReactNode }) {
   const r = b[2] > 60 ? 14 : Math.max(5, b[2] * 0.24);
   return (
-    <g className="af-tile" data-lit={lit || undefined} data-dashed={dashed || undefined}>
+    <g className="af-tile" data-lit={lit || undefined} data-dashed={dashed || undefined} data-part={part}>
       <rect x={b[0]} y={b[1]} width={b[2]} height={b[3]} rx={r} />
       {children}
     </g>
@@ -168,31 +173,70 @@ export function ArchFallback() {
   // a packet on every stretch between two tiles
   const gaps = path.slice(0, -1).map((p, i) => [p, path[i + 1]] as const).filter((_, i) => i !== 1 && i !== 3);
 
+  // once, in the order of the steps, as it comes into view (choreo.ts)
+  const svg = useRef<SVGSVGElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const armed = useArm(box);
+  const pathNow = useRef(path);
+  pathNow.current = path;
+  useEffect(() => {
+    const el = svg.current;
+    const wrap = box.current;
+    if (!armed || !el || !wrap) return;
+    let dead = false;
+    const stop = onReveal(wrap, { rootMargin: "0px", threshold: 0.3, dwell: 150 }, () =>
+      import("./choreo").then(({ drawFlat }) => {
+        if (dead) return;
+        drawFlat(el, pathNow.current);
+        disarm(wrap);
+      }),
+    );
+    return () => {
+      dead = true;
+      stop();
+    };
+  }, [armed]);
+
+  // a new route lights itself out from the window again
+  const first = useRef(true);
+  useLayoutEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    draw(svg.current?.querySelector(".af-lit"), 0, 400);
+  }, [tor]);
+
   return (
-    <div className="af" style={{ aspectRatio: `${L.w} / ${L.h}` } as CSSProperties}>
+    <div className="af" style={{ aspectRatio: `${L.w} / ${L.h}` } as CSSProperties} ref={box}>
       <svg
+        ref={svg}
         viewBox={`0 0 ${L.w} ${L.h}`}
         role="img"
         aria-label="How Vantage is built: the window and the lookup engine run on this computer. The engine answers only the window and sends each lookup through your route to the sources that answer it. The window itself reaches nothing outside this computer: even the update check to GitHub is sent by the engine, through your route, and you can switch it off."
       >
-        <rect className="af-boundary" x={L.boundary[0]} y={L.boundary[1]} width={L.boundary[2]} height={L.boundary[3]} rx={18} />
+        {/* the dashed edge of this computer, drawn round through a mask so its dashes stay put */}
+        <mask id="af-edge" maskUnits="userSpaceOnUse">
+          <rect className="af-mask draw" pathLength={1} x={L.boundary[0]} y={L.boundary[1]} width={L.boundary[2]} height={L.boundary[3]} rx={18} />
+        </mask>
+        <rect className="af-boundary" mask="url(#af-edge)" x={L.boundary[0]} y={L.boundary[1]} width={L.boundary[2]} height={L.boundary[3]} rx={18} />
         {/* the window's own wire stops at the edge of this computer */}
         <line className="af-dash" x1={L.stop[0][0]} y1={L.stop[0][1]} x2={L.stop[1][0]} y2={L.stop[1][1]} />
         <rect className="af-joint" x={L.stop[1][0] - 4} y={L.stop[1][1] - 4} width={8} height={8} rx={2} />
         {/* the update check: the engine asks GitHub, by the same route */}
         <line className="af-dash" x1={L.updateWire[0][0]} y1={L.updateWire[0][1]} x2={L.updateWire[1][0]} y2={L.updateWire[1][1]} />
-        <Tile b={L.update} dashed />
+        <Tile b={L.update} dashed part="update" />
         {/* the offline sources answer the engine only */}
         {L.offline.map((b, i) => (
           <line key={i} className="af-wire" x1={centre(b)[0]} y1={b[1]} x2={centre(L.engine)[0]} y2={centre(L.engine)[1]} />
         ))}
         {/* the lit path of one lookup */}
-        <polyline className="af-lit" points={path.map((p) => p.join(",")).join(" ")} />
+        <polyline className="af-lit draw" pathLength={1} points={path.map((p) => p.join(",")).join(" ")} />
         {gaps.map(([p, q], i) => (
           <rect key={i} className="af-pkt" x={(p[0] + q[0]) / 2 - 3} y={(p[1] + q[1]) / 2 - 3} width={6} height={6} rx={1.5} />
         ))}
         {/* the window, with its board */}
-        <Tile b={L.window}>
+        <Tile b={L.window} part="window">
           <line className="af-strip" x1={wx} y1={wy + 18} x2={wx + ww} y2={wy + 18} />
           <rect className="af-seed" x={wx + ww * 0.3 - 7} y={wy + wh * 0.58 - 7} width={14} height={14} rx={3.5} />
           {[
@@ -209,18 +253,18 @@ export function ArchFallback() {
             </g>
           ))}
         </Tile>
-        <Tile b={L.engine} lit>
+        <Tile b={L.engine} lit part="engine">
           <rect className="af-chip" x={ex + ew * 0.3} y={ey + eh * 0.3} width={ew * 0.4} height={eh * 0.4} rx={4} />
         </Tile>
         {L.offline.map((b, i) => (
-          <Tile key={i} b={b} />
+          <Tile key={i} b={b} part="offline" />
         ))}
-        <Tile b={L.route}>
+        <Tile b={L.route} part="route">
           <path className="af-route" d={`M${rx + 14} ${ry + 40} C ${rx + rw / 2} ${ry + 40}, ${rx + rw / 2} ${ry + 16}, ${rx + 42} ${ry + 16}`} />
         </Tile>
-        {tor && L.hops.map((b, i) => <Tile key={i} b={b} />)}
+        {tor && L.hops.map((b, i) => <Tile key={i} b={b} part="hop" />)}
         {L.panel.map((b, i) => (
-          <Tile key={i} b={b} lit={i === L.lit} />
+          <Tile key={i} b={b} lit={i === L.lit} part="online" />
         ))}
       </svg>
       {L.labels
@@ -229,6 +273,7 @@ export function ArchFallback() {
         <p
           key={l.id}
           className="anno af-label"
+          data-id={l.id}
           data-align={l.align}
           data-anchor={l.anchor}
           style={{ left: `${(l.at[0] / L.w) * 100}%`, top: `${(l.at[1] / L.h) * 100}%`, width: `${(l.w / L.w) * 100}%` }}

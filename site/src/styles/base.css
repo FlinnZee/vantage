@@ -18,6 +18,26 @@
   font-stretch: 75% 112.5%;
   src: url("/fonts/martian-mono.woff2") format("woff2-variations"), url("/fonts/martian-mono.woff2") format("woff2");
 }
+/* the headline face: section headings, the closing line and the display numerals */
+@font-face {
+  font-family: "Funnel Display Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 800;
+  src: url("/fonts/funnel-display.woff2") format("woff2-variations"), url("/fonts/funnel-display.woff2") format("woff2");
+}
+/* Arial Bold at 99.5% breaks every headline line where Funnel Display does
+   (measured ratios 0.974 to 1.024), and the overrides put its baseline exactly
+   on Funnel's: 100/0.995 and 25/0.995 */
+@font-face {
+  font-family: "Funnel Display Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("LiberationSans-Bold"), local("Helvetica Bold");
+  font-weight: 300 800;
+  size-adjust: 99.5%;
+  ascent-override: 100.5%;
+  descent-override: 25.1%;
+  line-gap-override: 0%;
+}
 /* metric-matched stand-in while Mona Sans loads, so lines keep their height */
 @font-face {
   font-family: "Mona Sans Fallback";
@@ -27,11 +47,10 @@
   descent-override: 24%;
   line-gap-override: 0%;
 }
-/* The display cut is far wider than any system face, so the headlines get a
-   stand-in of their own: Arial Bold blown up until each line breaks where Mona
-   Sans's will, at the wide cut (125%) and at the phone cut (110 to 112%). The
-   lines' height is set by line-height, so matching the breaks keeps the hero
-   from moving when the font arrives. */
+/* The app's display cut (.display, which the borrowed components draw) is far
+   wider than any system face, so it gets a stand-in of its own: Arial Bold
+   blown up until each line breaks where Mona Sans's will, at the wide cut (125%)
+   and at the narrower cut (110 to 112%). */
 @font-face {
   font-family: "Mona Sans Display Fallback";
   src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("LiberationSans-Bold"), local("Helvetica Bold");
@@ -59,12 +78,35 @@
   --sev-info: #7e7e7e;
   --sans: "Mona Sans Variable", "Mona Sans Fallback", system-ui, sans-serif;
   --display: "Mona Sans Variable", "Mona Sans Display Fallback", "Mona Sans Fallback", system-ui, sans-serif;
+  --headline: "Funnel Display Variable", "Funnel Display Fallback", system-ui, sans-serif;
   --mono: "Martian Mono Variable", ui-monospace, monospace;
   --nav-h: 56px;
   --gut: 24px;
   --m: clamp(40px, 4vw, 64px);
   --max: 1360px;
   --sec-pad: clamp(72px, 8vw, 128px);
+
+  /* motion: things that leave accelerate away */
+  --ease-exit: cubic-bezier(0.5, 0, 0.75, 0);
+  /* each spring below settles in this time */
+  --dur-pop: 560ms; /* k 380, c 22: a light overshoot, for joints and small tiles */
+  --dur-land: 600ms; /* k 220, c 24: almost none, for things settling onto the board */
+  --dur-drag: 820ms; /* k 170, c 16: a dropped tile */
+  --dur-soft: 620ms; /* k 120, c 20: none */
+  /* the same springs as curves, for browsers without linear() */
+  --spring-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --spring-land: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring-drag: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --spring-soft: cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* the springs themselves, sampled; hero/springs.ts keeps the same lists for script */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-pop: linear(0, 0.067, 0.224, 0.419, 0.616, 0.789, 0.926, 1.023, 1.082, 1.111, 1.115, 1.104, 1.084, 1.061, 1.04, 1.02, 1.006, 0.995, 0.989, 0.987, 0.987, 0.988, 0.991, 0.994, 0.996, 0.998, 1, 1.001, 1);
+    --spring-land: linear(0, 0.042, 0.14, 0.265, 0.395, 0.52, 0.632, 0.725, 0.803, 0.865, 0.913, 0.948, 0.974, 0.991, 1.002, 1.008, 1.012, 1.013, 1.012, 1.011, 1.01, 1.008, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1);
+    --spring-drag: linear(0, 0.064, 0.21, 0.392, 0.577, 0.74, 0.871, 0.97, 1.034, 1.07, 1.085, 1.085, 1.075, 1.06, 1.044, 1.029, 1.016, 1.006, 0.999, 0.995, 0.993, 0.993, 0.993, 0.994, 0.996, 0.997, 0.998, 0.999, 1);
+    --spring-soft: linear(0, 0.027, 0.09, 0.175, 0.267, 0.363, 0.453, 0.537, 0.614, 0.68, 0.739, 0.789, 0.831, 0.866, 0.894, 0.918, 0.937, 0.952, 0.964, 0.973, 0.98, 0.986, 0.99, 0.993, 0.996, 0.998, 0.999, 1, 1);
+  }
 }
 @media (min-width: 2200px) {
   :root {
@@ -96,6 +138,11 @@ html {
   color-scheme: dark;
   scroll-padding-top: calc(var(--nav-h) + 16px);
   -webkit-text-size-adjust: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 body {
   margin: 0;
@@ -219,16 +266,18 @@ a {
 
 .h1,
 .h2,
+.closing-h {
+  font-family: var(--headline);
+}
 .display {
   font-family: var(--display);
 }
 .h1 {
   color: var(--ink);
-  font-stretch: 125%;
-  font-weight: 720;
-  font-size: clamp(36px, calc(3.2vw + 20px), 76px);
-  line-height: 0.98;
-  letter-spacing: -0.03em;
+  font-weight: 560;
+  font-size: calc(clamp(36px, calc(3.2vw + 20px), 76px) * 1.04);
+  line-height: 1.02;
+  letter-spacing: -0.024em;
   text-wrap: balance;
 }
 .h1 > span {
@@ -236,11 +285,10 @@ a {
 }
 .h2 {
   color: var(--ink);
-  font-stretch: 125%;
-  font-weight: 680;
-  font-size: clamp(28px, calc(1.6vw + 18px), 48px);
-  line-height: 1.04;
-  letter-spacing: -0.02em;
+  font-weight: 560;
+  font-size: calc(clamp(28px, calc(1.6vw + 18px), 48px) * 1.04);
+  line-height: 1.06;
+  letter-spacing: -0.016em;
   text-wrap: balance;
 }
 .h3 {
@@ -315,10 +363,8 @@ a {
 }
 @media (max-width: 639px) {
   .h1 {
-    font-stretch: 110%;
-  }
-  .h2 {
-    font-stretch: 115%;
+    font-size: calc(clamp(36px, calc(3.2vw + 20px), 76px) * 1.1);
+    letter-spacing: -0.02em;
   }
 }
 .only-narrow {
@@ -382,6 +428,17 @@ a {
   box-shadow:
     inset 0 1px 0 rgba(234, 255, 241, 0.7),
     var(--bloom);
+}
+/* the download arrow drops into its tray, once per hover */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .btn-primary:hover svg {
+    animation: btn-drop 460ms var(--ease-out);
+  }
+}
+@keyframes btn-drop {
+  35% {
+    translate: 0 3px;
+  }
 }
 .btn-secondary {
   background: var(--plate);
@@ -515,9 +572,52 @@ a {
   fill: var(--mint);
   filter: drop-shadow(0 0 4px rgba(143, 227, 176, 0.7));
 }
+/* over the mark, its two sources answer, one after the other */
+@media (hover: hover) {
+  .logo-joint {
+    transition: fill 160ms var(--ease-out);
+  }
+  .logo-joint + .logo-joint {
+    transition-delay: 60ms;
+  }
+  .logo-node {
+    transition: filter 200ms var(--ease-out);
+  }
+  .brand:hover .logo-joint {
+    fill: var(--mint);
+  }
+  .brand:hover .logo-node {
+    filter: drop-shadow(0 0 7px rgba(143, 227, 176, 0.7));
+  }
+}
 .nav-links {
+  position: relative;
   display: flex;
   gap: 28px;
+}
+/* the current section's joint: a mint square that slides under its link */
+.nav-joint {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: var(--r-joint);
+  background: var(--mint);
+  box-shadow: 0 0 10px -1px var(--mint-3);
+  opacity: 0;
+  transform: translate3d(var(--x, 0px), 0, 0);
+  transition:
+    transform 520ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+  pointer-events: none;
+}
+.nav-links[data-current] .nav-joint {
+  opacity: 1;
+}
+.nav-joint[data-jump] {
+  transition: opacity 200ms var(--ease-out);
 }
 .nav-links a {
   font-size: 14px;
@@ -601,6 +701,41 @@ a {
   border-bottom: 0;
   color: var(--ink-2);
 }
+/* opening, the links rise in one after another and the page steps back; closing is at once */
+@media (prefers-reduced-motion: no-preference) {
+  .menu:not([hidden]) .menu-in a {
+    animation: menu-in 300ms var(--ease-out) backwards;
+  }
+  .menu:not([hidden]) .menu-in a:nth-child(2) {
+    animation-delay: 30ms;
+  }
+  .menu:not([hidden]) .menu-in a:nth-child(3) {
+    animation-delay: 60ms;
+  }
+  .menu:not([hidden]) .menu-in a:nth-child(4) {
+    animation-delay: 90ms;
+  }
+  .menu:not([hidden]) .menu-in a:nth-child(5) {
+    animation-delay: 120ms;
+  }
+  .menu:not([hidden]) .menu-in a:nth-child(6) {
+    animation-delay: 150ms;
+  }
+  .menu:not([hidden])::after {
+    animation: fade-in 200ms var(--ease-out);
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
 @media (max-width: 1023px) {
   .nav-in {
     display: flex;
@@ -679,6 +814,30 @@ a {
   /* the headline may reach into the next column; the board starts further in */
   margin-right: -96px;
 }
+/* one block per line, so the four-line stack is the same in every face, and
+   each line has a mask of its own to rise in */
+.hero-copy .h1 .ln,
+.hero-copy .h1 .ln > span {
+  display: block;
+}
+/* keep the four-line stack on every desktop layout and on phones, whatever the face's width */
+@media (min-width: 960px) {
+  .hero-copy .h1 {
+    max-width: 8.4em;
+  }
+}
+@media (max-width: 639px) {
+  .hero-copy .h1 {
+    max-width: 8.4em;
+  }
+}
+/* between 640 and 959 the headline is two lines: each sentence's halves sit side by side */
+@media (min-width: 640px) and (max-width: 959px) {
+  .hero-copy .h1 .ln {
+    display: inline-block;
+    vertical-align: top;
+  }
+}
 .hero-lead {
   margin-top: 28px;
   max-width: 540px;
@@ -729,6 +888,81 @@ a {
   min-height: 64px;
   border-top: 1px solid var(--wire);
 }
+
+/* The first screen comes in as the page paints: each headline line rises in its
+   own mask, then the lead, the buttons and the spec line, while the dots under
+   the board come up. The first frame already shows the top of every line, so the
+   headline is painted at first paint and nothing waits on the animation. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-copy .h1 .ln {
+    overflow: hidden;
+    overflow: clip;
+    /* room for the descenders of y, p and g, given back so nothing moves */
+    padding-bottom: 0.16em;
+    margin-bottom: -0.16em;
+  }
+  .hero-copy .h1 .ln > span {
+    animation: line-rise 820ms var(--ease-out) backwards;
+  }
+  .hero-copy .h1 > span:first-child > .ln + .ln > span {
+    animation-delay: 80ms;
+  }
+  .hero-copy .h1 > span:last-child > .ln:first-child > span {
+    animation-delay: 160ms;
+  }
+  .hero-copy .h1 > span:last-child > .ln + .ln > span {
+    animation-delay: 240ms;
+  }
+  .hero-lead {
+    animation: copy-rise 700ms var(--ease-out) 260ms backwards;
+  }
+  .hero-actions {
+    animation: copy-rise 700ms var(--ease-out) 340ms backwards;
+  }
+  .hero-spec {
+    animation: copy-rise 700ms var(--ease-out) 420ms backwards;
+  }
+  /* opacity only: scaling a 1px dot grid shimmers */
+  .hero-board::before {
+    animation: dots-in 900ms var(--ease-out) 60ms backwards;
+  }
+}
+@keyframes line-rise {
+  from {
+    transform: translateY(62%);
+  }
+}
+@keyframes copy-rise {
+  from {
+    transform: translateY(16px);
+    opacity: 0.4;
+  }
+}
+@keyframes dots-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* As the hero leaves, the board tips back and recedes; the Read figure further
+   down stands up from a like tilt, so the two read as one camera move. It starts
+   once a fifth of the board has left the top, never at rest. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .hero-board {
+      transform-origin: 50% 0;
+      animation: hb-recede linear both;
+      animation-timeline: view();
+      animation-range: exit 20% exit 100%;
+    }
+  }
+}
+@keyframes hb-recede {
+  to {
+    transform: perspective(1200px) translateY(-24px) rotateX(10deg) translateZ(-80px);
+    opacity: 0.6;
+  }
+}
 /* short laptop screens (1280x720, 1366x768, 1440x800): the hero, readout strip
    included, fits the first screen, so the run's count and status are seen */
 @media (min-width: 1200px) and (max-height: 820px) {
@@ -740,7 +974,8 @@ a {
     padding-bottom: 24px;
   }
   .hero-copy .h1 {
-    font-size: min(clamp(36px, calc(3.2vw + 20px), 76px), 7.6vh);
+    font-size: min(calc(clamp(36px, calc(3.2vw + 20px), 76px) * 1.04), 7.4vh);
+    line-height: 1;
   }
   .hero-lead {
     margin-top: 20px;
@@ -773,7 +1008,6 @@ a {
   .hero-copy .h1 {
     grid-row: 1 / span 3;
     margin-right: 0;
-    font-stretch: 112%;
   }
   .hero-lead {
     margin-top: 4px;

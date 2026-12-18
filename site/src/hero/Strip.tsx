@@ -1,11 +1,12 @@
 // The readout along the bottom of the hero, like the app's run strip: the
 // result count, one joint per source that answered, and what is going on.
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { cn } from "@app/lib/cn";
 import { FINDINGS, RESULTS } from "../data/demo";
 import { RUN_PHOTO, RUN_SOURCES } from "../data/script";
 import type { RunState } from "./run";
+import { SPRING, hold, play } from "./springs";
 
 /** The time between two changes under which the ones digit swaps instead of rolling. */
 const ROLL_GAP_MS = 200;
@@ -42,11 +43,23 @@ const FINAL = `${RESULTS} results, ${FINDINGS} findings, from ${RUN_SOURCES.leng
 
 interface Props {
   s: RunState;
+  /** the hub has not assembled yet: the joints wait, hidden */
+  armed: boolean;
   replayable: boolean;
   onReplay: () => void;
 }
 
-export function Strip({ s, replayable, onReplay }: Props) {
+export function Strip({ s, armed, replayable, onReplay }: Props) {
+  const joints = useRef<HTMLDivElement>(null);
+  // the joints pop in, one per source, while the hub assembles
+  const assembling = s.phase === "assemble" && !s.instant;
+  useLayoutEffect(() => {
+    if (!assembling) return;
+    joints.current?.querySelectorAll(".joint").forEach((j, i) => {
+      hold(play(j, [{ transform: "scale(.4)", opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: "none", opacity: 1 }], { ...SPRING.pop, delay: 200 + i * 30 }));
+    });
+  }, [assembling]);
+
   const running = s.phase === "launch" || s.phase === "board";
   const done = s.phase === "done";
   const answered = s.joints.slice(0, RUN_SOURCES.length).filter((j) => j === "done").length;
@@ -61,13 +74,13 @@ export function Strip({ s, replayable, onReplay }: Props) {
         "The demo case that ships with Vantage";
 
   return (
-    <div className="hs-in wrap" data-phase={s.phase}>
+    <div className="hs-in wrap" data-phase={s.phase} data-armed={armed || undefined}>
       <div className="hs-count" data-running={running || undefined}>
         <span className="hs-label">Results</span>
         <Rolling value={s.landed} instant={s.instant} />
         <span className="sr-only">{done ? `${RESULTS} results` : ""}</span>
       </div>
-      <div className="hs-joints" aria-hidden>
+      <div ref={joints} className="hs-joints" aria-hidden>
         {RUN_SOURCES.map((src, i) => (
           <span key={src.name} className="hs-j" data-tip={`${src.name}: ${src.answer}`}>
             <span className="joint" data-state={s.joints[i] === "idle" ? undefined : s.joints[i]} />

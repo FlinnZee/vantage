@@ -1,4 +1,4 @@
-// The hero run: the demo case replayed in the browser, about 3.2 seconds, once
+// The hero run: the demo case replayed in the browser, about 3.6 seconds, once
 // per page load. Nothing is looked up. Times are in milliseconds from the start.
 
 export type JointState = "idle" | "running" | "done";
@@ -56,6 +56,8 @@ export const JOINT_TIMES: [start: number, done: number][] = [
 ];
 
 export const T = {
+  /** the hub assembles before anything types: every step of the run waits this long */
+  leadIn: 450,
   typeStart: 250,
   charMs: 50,
   jitterMs: 12,
@@ -69,7 +71,7 @@ export const T = {
 } as const;
 
 /** A small seeded generator, so the typing rhythm is the same on every run. */
-function seeded(seed: number): () => number {
+export function seeded(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;

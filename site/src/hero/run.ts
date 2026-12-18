@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { JOINT_TIMES, LANDINGS, T, keystrokes, type JointState } from "../data/script";
 
-export type Phase = "idle" | "typing" | "launch" | "board" | "done";
+/** idle: the hub waits, unassembled; assemble: it puts itself together before the input types */
+export type Phase = "idle" | "assemble" | "typing" | "launch" | "board" | "done";
 
 export interface RunState {
   phase: Phase;
@@ -67,6 +68,8 @@ function buildSteps(): Step[] {
   });
   steps.push({ at: T.quillFinding, apply: (s) => ({ ...s, quill: true }) });
   steps.push({ at: T.end, apply: () => ({ ...FINAL, instant: false }) });
+  // the hub assembles first: every step waits for it
+  for (const step of steps) step.at += T.leadIn;
   return steps.sort((a, b) => a.at - b.at);
 }
 
@@ -96,7 +99,7 @@ export function useRun(startFinal: boolean) {
       if (i < STEPS.length) timer.current = window.setTimeout(tick, Math.max(0, STEPS[i].at - (performance.now() - t0)));
       else playing.current = false;
     };
-    setState({ ...INITIAL, instant: false });
+    setState({ ...INITIAL, phase: "assemble", instant: false });
     timer.current = window.setTimeout(tick, STEPS[0].at);
   }, [stop]);
 

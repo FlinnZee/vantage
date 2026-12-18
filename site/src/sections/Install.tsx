@@ -1,6 +1,7 @@
 // Install on Windows: four steps, the only numbered list on the page. The
 // release card fills in from GitHub when the latest release answers.
 
+import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { useStore, type Release } from "../lib/store";
 import { BUILD_FROM_SOURCE, INSTALL_GUIDE } from "../lib/links";
 import { APP_VERSION } from "@app/version";
@@ -30,17 +31,17 @@ function ReleaseCard({ release }: { release: Release | null }) {
         <dt>Version</dt>
         <dd>{r.version}</dd>
       </div>
-      <div>
+      <div style={{ "--i": 1 } as CSSProperties}>
         <dt>Published</dt>
         <dd>{r.published}</dd>
       </div>
-      <div data-placeholder={!exe || undefined}>
+      <div data-placeholder={!exe || undefined} style={{ "--i": 2 } as CSSProperties}>
         <dt>Installer</dt>
         <dd>
           <span className="ident">{(exe ?? PLACEHOLDER.exe!).name}</span>, {(exe ?? PLACEHOLDER.exe!).size}
         </dd>
       </div>
-      <div data-placeholder={!msi || undefined}>
+      <div data-placeholder={!msi || undefined} style={{ "--i": 3 } as CSSProperties}>
         <dt>For managed installs</dt>
         <dd className="ident">{msi ?? PLACEHOLDER.msi}</dd>
       </div>
@@ -48,9 +49,46 @@ function ReleaseCard({ release }: { release: Release | null }) {
   );
 }
 
+/**
+ * A wire runs through the step numbers, filled by the scroll, and each number
+ * lights once its step has reached the middle of the screen.
+ */
+function useProgressWire(list: RefObject<HTMLOListElement | null>) {
+  useLayoutEffect(() => {
+    const ol = list.current;
+    if (!ol) return;
+    const nums = [...ol.querySelectorAll<HTMLElement>(".install-n")];
+    const place = () => {
+      const first = nums[0];
+      const last = nums[nums.length - 1];
+      if (!first || !last) return;
+      ol.style.setProperty("--wire-top", `${first.offsetTop + first.offsetHeight + 8}px`);
+      ol.style.setProperty("--wire-bottom", `${ol.offsetHeight - last.offsetTop + 8}px`);
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(ol);
+    void document.fonts.ready.then(place);
+    // a line across the middle of the screen; a step is reached once its top is above it
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) e.target.toggleAttribute("data-lit", e.boundingClientRect.top < window.innerHeight / 2);
+      },
+      { rootMargin: "-50% 0px -49% 0px" },
+    );
+    ol.querySelectorAll(".install-step").forEach((li) => io.observe(li));
+    return () => {
+      ro.disconnect();
+      io.disconnect();
+    };
+  }, [list]);
+}
+
 export function Install() {
   const release = useStore((s) => s.release);
   const exe = release?.exe?.name;
+  const steps = useRef<HTMLOListElement>(null);
+  useProgressWire(steps);
   return (
     <section className="sec" id="install" aria-labelledby="install-title">
       <div className="wrap split">
@@ -65,7 +103,7 @@ export function Install() {
             <p className="body">Vantage compares its version with the latest GitHub release and links you to it. It never installs anything by itself.</p>
           </div>
         </Margin>
-        <ol className="split-inst install">
+        <ol className="split-inst install" ref={steps}>
           <li className="install-step">
             <span className="install-n" aria-hidden>
               1

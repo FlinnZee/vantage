@@ -2,7 +2,7 @@
 // afterwards it is a probe: type anything and it says what Vantage would read it
 // as, and how many sources would answer. Nothing typed here leaves the page.
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { detectKind, validate } from "@app/lib/detect";
 import { cn } from "@app/lib/cn";
@@ -12,6 +12,7 @@ import { T, TYPED } from "../data/script";
 import { Kbd } from "../ui/Kbd";
 import type { RunState } from "./run";
 import { typeInfo } from "../data/types";
+import { EASE_OUT, hold, play } from "./springs";
 
 const DEMO_VALUES = new Set(["ada-quill", "ada quill", "ada.quill@example.com", "quill.example", "203.0.113.42"]);
 
@@ -47,6 +48,8 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
   const [query, setQuery] = useState("");
   const [spoken, setSpoken] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const pillRef = useRef<HTMLLabelElement>(null);
+  const help = useRef<HTMLDivElement>(null);
   const read = done ? readout(query) : null;
   const typed = done ? "" : TYPED.slice(0, s.typed);
   const kind: InputType | null = done ? (read?.type ?? null) : s.typed >= T.detectAfter ? "username" : null;
@@ -59,6 +62,15 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
     return () => window.clearTimeout(id);
   }, [read?.text, query]);
 
+  // while the hub assembles, the pill and the line under it rise into place
+  const assembling = s.phase === "assemble" && !s.instant;
+  useLayoutEffect(() => {
+    if (!assembling) return;
+    for (const el of [pillRef.current, help.current]) {
+      hold(play(el, [{ translate: "0 10px", opacity: 0 }, { translate: "0 0", opacity: 1 }], { duration: 500, delay: 120, easing: EASE_OUT }));
+    }
+  }, [assembling]);
+
   // a replay starts from an empty probe
   useEffect(() => {
     if (!done) setQuery("");
@@ -68,7 +80,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
 
   return (
     <>
-      <label className="hb-pill" style={pill} data-valid={valid || undefined} data-run={!done || undefined}>
+      <label ref={pillRef} className="hb-pill" style={pill} data-valid={valid || undefined} data-run={!done || undefined}>
         <MagnifyingGlass size={18} className="hb-pill-lens" aria-hidden />
         <span className="hb-pill-field">
           <input
@@ -95,7 +107,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
           {!done && (
             <span className="hb-ghost" aria-hidden>
               {typed ? <span className="ident hb-ghost-text">{typed}</span> : null}
-              {s.phase === "idle" || s.phase === "typing" ? <span className="hb-caret" /> : null}
+              {s.phase === "idle" || s.phase === "assemble" || s.phase === "typing" ? <span className="hb-caret" /> : null}
               {!typed && <span className="hb-ghost-ph">{SEARCH_PLACEHOLDER}</span>}
             </span>
           )}
@@ -110,7 +122,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
           </span>
         </span>
       </label>
-      <div className="hb-help" style={{ top: p.helperY }} id="hb-help">
+      <div ref={help} className="hb-help" style={{ top: p.helperY }} id="hb-help">
         <span>{read ? read.text : IDLE_HELP}</span>
         {read && (
           <button type="button" className="tbtn hb-see" onClick={() => onSee(read.type)}>

@@ -13,6 +13,12 @@ import { Views } from "./Views";
 
 export function App({ onReady }: { onReady: () => void }) {
   useEffect(onReady, [onReady]);
+  // the one-shot pieces are a chunk of their own: fetch it while the page is idle, before any is due
+  useEffect(() => {
+    const get = () => void import("./choreo");
+    if ("requestIdleCallback" in window) window.requestIdleCallback(get, { timeout: 2000 });
+    else globalThis.setTimeout(get, 300);
+  }, []);
   return (
     <>
       <Read />

@@ -54,12 +54,6 @@
     top: 96px;
   }
 }
-@media (min-width: 1024px) {
-  /* the margin column is narrow: the headline takes a slightly narrower cut, so words are not stranded */
-  .split-margin .h2 {
-    font-stretch: 112%;
-  }
-}
 @media (min-width: 1280px) {
   .split-margin {
     grid-column: 1 / 4;
@@ -67,6 +61,80 @@
   .split-inst {
     grid-column: 4 / -1;
   }
+}
+
+/* ---------------------------------------------------------------- reveals
+   The only generic reveal on the page, and it is typographic: a heading's lines
+   rise inside a mask, the lead fades in where it stands, and a figure rises a
+   little. Body copy never moves. Start states exist only while motion is
+   allowed, and anything holding focus counts as revealed. */
+
+.h2 .ln,
+.closing-h .ln,
+.use .h3 .ln {
+  display: block;
+}
+.h2 .ln > span,
+.closing-h .ln > span,
+.use .h3 .ln > span {
+  display: block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .h2 .ln,
+  .closing-h .ln,
+  .use .h3 .ln {
+    overflow: hidden;
+    overflow: clip;
+    /* room for the descenders, given back so nothing moves */
+    padding-bottom: 0.16em;
+    margin-bottom: -0.16em;
+  }
+  [data-rv]:not([data-in]):not(:focus-within) .ln > span {
+    translate: 0 100%;
+  }
+  [data-rv][data-in] .ln > span {
+    transition: translate 760ms var(--ease-out) calc(var(--ln, 0) * 80ms);
+  }
+  [data-rv]:not([data-in]):not(:focus-within) .rv-in,
+  .rv-in[data-rv]:not([data-in]):not(:focus-within) {
+    opacity: 0;
+  }
+  [data-rv][data-in] .rv-in,
+  .rv-in[data-rv][data-in] {
+    transition: opacity 480ms var(--ease-out) var(--rv-d, 160ms);
+  }
+  [data-rv]:not([data-in]):not(:focus-within) .rv-fig,
+  .rv-fig[data-rv]:not([data-in]):not(:focus-within) {
+    opacity: 0;
+    translate: 0 24px;
+  }
+  [data-rv][data-in] .rv-fig,
+  .rv-fig[data-rv][data-in] {
+    transition:
+      opacity 520ms var(--ease-out) var(--rv-d, 0ms),
+      translate 700ms var(--ease-out) var(--rv-d, 0ms);
+  }
+}
+@media print {
+  [data-rv] .ln > span,
+  [data-rv] .rv-in,
+  [data-rv] .rv-fig,
+  .rv-fig[data-rv],
+  .rv-in[data-rv] {
+    opacity: 1 !important;
+    translate: none !important;
+  }
+}
+
+/* a signal: data in transit along a wire */
+.sig {
+  fill: var(--mint);
+  filter: drop-shadow(0 0 3px rgba(197, 253, 218, 0.8));
+  pointer-events: none;
+}
+/* lines drawn from one end: pathLength="1" on the element */
+.draw {
+  stroke-dasharray: 1;
 }
 
 /* ---------------------------------------------------------------- screenshots */
@@ -120,9 +188,9 @@
   background: var(--plate-top);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   transition:
-    transform 240ms var(--ease-out),
-    width 240ms var(--ease-out),
-    height 240ms var(--ease-out);
+    transform var(--dur-land, 600ms) var(--spring-land, var(--ease-out)),
+    width var(--dur-land, 600ms) var(--spring-land, var(--ease-out)),
+    height var(--dur-land, 600ms) var(--spring-land, var(--ease-out));
   pointer-events: none;
 }
 .seg-opt {
@@ -531,6 +599,159 @@
   }
 }
 
+/* motion: the figure stands up as it scrolls in (the hero's camera, continued),
+   then assembles itself in the order the run found things */
+.rf {
+  perspective: 1400px;
+  perspective-origin: 50% 40%;
+}
+.rf-card {
+  transform-style: preserve-3d;
+}
+.rf-wire rect,
+.rf-leader line,
+.spec-wire rect {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+.rf-leader[data-pass] polyline,
+.rf-leader[data-pass] line {
+  stroke: var(--mint-line);
+}
+.rf-note[data-pass] {
+  color: var(--ink);
+}
+.rf-leader polyline,
+.rf-leader line {
+  transition: stroke 180ms var(--ease-out);
+}
+.rf-leader,
+.rf-note {
+  transition:
+    opacity 180ms var(--ease-out),
+    color 180ms var(--ease-out);
+}
+@media (hover: hover) {
+  .rf[data-hot] .rf-leader:not([data-hot]),
+  .rf[data-hot] .rf-note:not([data-hot]) {
+    opacity: 0.45;
+  }
+  .rf-leader[data-hot] polyline,
+  .rf-leader[data-hot] line {
+    stroke: var(--mint-line);
+  }
+  .rf-note[data-hot] {
+    color: var(--ink);
+  }
+  .rf-card[data-hot] .card {
+    transform: translateY(-2px);
+    border-color: var(--wire-hi);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rf[data-armed] .rf-card > .card,
+  .rf[data-armed] .rf-note,
+  .rf[data-armed] .rf-wire rect,
+  .rf[data-armed] .rf-leader line {
+    opacity: 0;
+  }
+  .rf[data-armed] .rf-wire line,
+  .rf[data-armed] .rf-leader polyline {
+    stroke-dashoffset: 1;
+  }
+  /* the tree: the line runs down as you scroll, each row slides off it once */
+  .rt-list > .rt-item > .rt-row::before {
+    transform-origin: 0 50%;
+  }
+  .rt-row[data-rv]:not([data-in])::before,
+  .rt-list > .rt-item > .rt-row[data-rv]:not([data-in])::before {
+    scale: 0 1;
+  }
+  .rt-row[data-rv]:not([data-in])::after {
+    scale: 0;
+  }
+  .rt-row[data-rv]:not([data-in]):not(:focus-within) > .rt-card {
+    opacity: 0;
+    translate: -12px 0;
+  }
+  .rt-row[data-rv]:not([data-in]):not(:focus-within) > .rt-notes {
+    opacity: 0;
+  }
+  .rt-row[data-in]::before {
+    transition: scale 200ms var(--ease-out);
+  }
+  .rt-row[data-in]::after {
+    transition: scale var(--dur-pop, 560ms) var(--spring-pop, var(--ease-snap)) 180ms;
+  }
+  .rt-row[data-in] > .rt-card {
+    transition:
+      opacity 520ms var(--ease-out) 80ms,
+      translate 520ms var(--ease-out) 80ms,
+      transform 460ms var(--ease-snap),
+      border-color 200ms var(--ease-out),
+      box-shadow 220ms var(--ease-out);
+  }
+  .rt-row[data-in] > .rt-notes {
+    transition: opacity 360ms var(--ease-out) 160ms;
+  }
+  .rt-list::before {
+    transform-origin: 50% 0;
+  }
+  @supports (animation-timeline: view()) {
+    .rt-list {
+      view-timeline: --rt block;
+    }
+    .rt-list::before {
+      animation: rt-line linear both;
+      animation-timeline: --rt;
+      animation-range: entry 10% cover 45%;
+    }
+  }
+  @supports not (animation-timeline: view()) {
+    .rt-list[data-rv]:not([data-in])::before {
+      scale: 1 0;
+    }
+    .rt-list[data-in]::before {
+      transition: scale 600ms var(--ease-out);
+    }
+  }
+  /* the legend's marks, before they perform */
+  .legend-marks[data-armed] li:first-child .tt {
+    opacity: 0;
+  }
+  .legend-marks[data-armed] .spec-wire line {
+    stroke-dashoffset: 1;
+  }
+  .legend-marks[data-armed] .spec-wire rect {
+    opacity: 0;
+  }
+  .legend-marks[data-armed] .spec-joints .joint {
+    border-color: var(--wire-hi);
+    background: var(--ground);
+    box-shadow: none;
+  }
+}
+@keyframes rt-line {
+  from {
+    scale: 1 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (min-width: 1280px) {
+  @supports (animation-timeline: view()) {
+    .rf-box {
+      transform-origin: 50% 100%;
+      animation: rf-stand linear backwards;
+      animation-timeline: view();
+      animation-range: cover 0% cover 25%;
+    }
+  }
+}
+@keyframes rf-stand {
+  from {
+    transform: perspective(1600px) rotateX(22deg) translateY(40px) scale(0.96);
+  }
+}
+
 /* ---------------------------------------------------------------- five views */
 
 /* the heading, the tabs, the frame and its description share one width: the
@@ -582,21 +803,22 @@
   border: 1px solid var(--wire);
   background: var(--slab);
 }
+/* the hand-over between layers is played from script (Views.tsx); CSS only
+   keeps the outgoing layer visible long enough to leave */
 .vw-layer {
   position: absolute;
   inset: 0;
   opacity: 0;
   visibility: hidden;
-  transition:
-    opacity 160ms var(--ease-out),
-    visibility 0s linear 160ms;
+  transition: visibility 0s linear 260ms;
 }
 .vw-layer[data-on] {
   opacity: 1;
   visibility: visible;
-  transition:
-    opacity 160ms var(--ease-out),
-    visibility 0s;
+  transition: visibility 0s;
+}
+.vw-frame {
+  touch-action: pan-y;
 }
 .vw-layer .shot {
   width: 100%;
@@ -1122,17 +1344,39 @@
 .depth-axis,
 .depth-spoke {
   stroke: var(--wire);
-  transition: stroke 160ms var(--ease-out);
 }
-.depth-ring[data-lit] .depth-spoke {
+/* a lit ring's spokes: drawn out from the axis over the grey ones */
+.depth-lit {
   stroke: rgba(197, 253, 218, 0.28);
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out) var(--cool, 0ms);
+}
+.depth-ring[data-lit] .depth-lit {
+  opacity: 1;
+  transition: none;
 }
 .depth-j {
   fill: var(--ground);
   stroke: var(--wire-hi);
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
   transition:
-    fill 160ms var(--ease-out),
-    stroke 160ms var(--ease-out);
+    fill 160ms var(--ease-out) var(--cool, 0ms),
+    stroke 160ms var(--ease-out) var(--cool, 0ms);
+}
+.depth-seed {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .depth-svg[data-armed] .depth-axis,
+  .depth-svg[data-armed] .depth-lit {
+    stroke-dashoffset: 1;
+  }
+  .depth-svg[data-armed] .depth-seed,
+  .depth-svg[data-armed] .depth-ring[data-lit] .depth-j {
+    opacity: 0;
+  }
 }
 .depth-ring[data-lit] .depth-j {
   fill: var(--mint);
@@ -1191,6 +1435,16 @@
   text-decoration-color: var(--ink-3);
   text-underline-offset: 4px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .sites[open] .sites-cols {
+    animation: fade-in 240ms var(--ease-out);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
 .sites-cols {
   columns: 1;
   column-gap: calc(var(--gut) * 2);
@@ -1216,6 +1470,114 @@
 .src-foot {
   margin-top: 20px;
   max-width: 72ch;
+}
+
+/* motion: the matrix assembles as a mint wave down each column, once; a chosen
+   kind sends a signal down its column; the count line swaps its text */
+.mx-wrap {
+  position: relative;
+}
+.mx-signal {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  background: var(--mint);
+  box-shadow: 0 0 8px rgba(197, 253, 218, 0.8);
+  opacity: 0;
+  pointer-events: none;
+}
+.mx-cell::before {
+  transform-origin: 50% 0;
+}
+.mx-cell::after {
+  transform-origin: 0 50%;
+}
+.mx-mini-j,
+.mx-mini-band {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+.mx-mini-band {
+  opacity: 0;
+  transition:
+    transform 320ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+}
+.mx-mini-band[data-on] {
+  opacity: 1;
+}
+.mx-mini-j[data-lit] {
+  transition-delay: calc(var(--r, 0) * 14ms);
+}
+.field[data-demo] {
+  border-color: var(--mint-3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mx[data-armed] .mx-j {
+    scale: 0;
+  }
+  .mx[data-armed] .mx-cell::before {
+    scale: 1 0;
+  }
+  .mx[data-armed] .mx-cell::after {
+    scale: 0 1;
+  }
+  .mx[data-armed] thead .tt,
+  .mx[data-armed] .mx-word,
+  .mx[data-armed] .mx-n {
+    opacity: 0;
+  }
+  .mx-mini[data-armed] .mx-mini-j {
+    opacity: 0;
+  }
+  .mx[data-in]:not([data-done]) thead .tt {
+    animation: mx-pop var(--dur-pop, 560ms) var(--spring-pop, var(--ease-snap)) calc(var(--i, 0) * 50ms) backwards;
+  }
+  .mx[data-in]:not([data-done]) .mx-word,
+  .mx[data-in]:not([data-done]) .mx-n {
+    animation: fade-in 360ms var(--ease-out) calc(var(--i, 0) * 50ms + 120ms) backwards;
+  }
+  .mx[data-in]:not([data-done]) .mx-cell[data-run]::before {
+    animation: mx-wire 90ms linear var(--t) backwards;
+  }
+  .mx[data-in]:not([data-done]) .mx-j {
+    animation:
+      mx-pop var(--dur-pop, 560ms) var(--spring-pop, var(--ease-snap)) var(--tj) backwards,
+      mx-answer 700ms var(--ease-out) var(--tj) backwards;
+  }
+  .mx[data-in]:not([data-done]) .mx-cell[data-link]::after {
+    animation: mx-link 60ms linear var(--tl) backwards;
+  }
+  .count-swap {
+    animation: fade-in 200ms var(--ease-out);
+  }
+}
+@keyframes mx-pop {
+  from {
+    scale: 0;
+  }
+}
+@keyframes mx-wire {
+  from {
+    scale: 1 0;
+  }
+}
+@keyframes mx-link {
+  from {
+    scale: 0 1;
+  }
+}
+/* a source answering: the joint lights mint and cools to its resting colour */
+@keyframes mx-answer {
+  from {
+    background-color: var(--mint);
+    border-color: var(--mint);
+    box-shadow: 0 0 10px -1px var(--mint-3);
+  }
 }
 
 /* ---------------------------------------------------------------- privacy */
@@ -1268,6 +1630,15 @@
   -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 50%, #000 20%, transparent 100%);
   mask-image: radial-gradient(ellipse 70% 60% at 50% 50%, #000 20%, transparent 100%);
   opacity: 0.6;
+}
+@media (pointer: fine) {
+  .arch-view {
+    cursor: grab;
+  }
+  .arch-view[data-dragging] {
+    cursor: grabbing;
+    user-select: none;
+  }
 }
 .arch-canvas {
   position: absolute;
@@ -1491,6 +1862,30 @@ button.step-title:hover {
 .af-pkt {
   fill: var(--mint);
 }
+.af-mask {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 4px;
+}
+.af-tile,
+.af-joint {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .af[data-armed] .af-mask,
+  .af[data-armed] .af-lit {
+    stroke-dashoffset: 1;
+  }
+  .af[data-armed] .af-label,
+  .af[data-armed] .af-tile,
+  .af[data-armed] .af-wire,
+  .af[data-armed] .af-pkt,
+  .af[data-armed] .af-dash,
+  .af[data-armed] .af-joint {
+    opacity: 0;
+  }
+}
 .af-tile rect:first-child {
   fill: var(--plate-hi);
   stroke: var(--wire-hi);
@@ -1584,8 +1979,37 @@ button.step-title:hover {
   }
 }
 .ledger-col {
+  position: relative;
   border-top: 1px solid var(--wire-hi);
   padding-top: 14px;
+}
+/* the rule is drawn by ::before, so it can be drawn in */
+.ledger-col[data-rv] {
+  border-top-color: transparent;
+}
+.ledger-col[data-rv]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  background: var(--wire-hi);
+  transform-origin: 0 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ledger-col[data-rv]:not([data-in])::before {
+    scale: 0 1;
+  }
+  .ledger-col[data-rv]:not([data-in]):not(:focus-within) li {
+    opacity: 0;
+  }
+  .ledger-col[data-in]::before {
+    transition: scale 420ms var(--ease-out) var(--d, 0ms);
+  }
+  .ledger-col[data-in] li {
+    transition: opacity 320ms var(--ease-out) calc(var(--d, 0ms) + 260ms + var(--j, 0) * 30ms);
+  }
 }
 .ledger-col ul {
   margin: 10px 0 0;
@@ -1720,6 +2144,32 @@ button.step-title:hover {
   }
 }
 
+/* physical keycaps: the side is a stack of shadows, so a press sinks the cap
+   2px and collapses its side without moving anything around it */
+.keys .kbd {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 0 #2c2c2c,
+    0 2px 0 #242424,
+    0 3px 0 #0b0b0b,
+    0 6px 10px -4px rgba(0, 0, 0, 0.8);
+  transition:
+    transform 160ms var(--spring-pop, var(--ease-snap)),
+    box-shadow 160ms var(--ease-out),
+    border-color 120ms var(--ease-out),
+    color 120ms var(--ease-out);
+}
+.keys .kbd[data-lit] {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(197, 253, 218, 0.12),
+    0 1px 0 #0b0b0b;
+  border-color: var(--mint-line);
+  color: var(--mint);
+  transition-duration: 70ms;
+  transition-timing-function: var(--ease-out);
+}
+
 /* ---------------------------------------------------------------- exports */
 
 .ex {
@@ -1742,6 +2192,10 @@ button.step-title:hover {
   .ex-fig .shot {
     border-right: 0;
     border-radius: var(--r-panel) 0 0 var(--r-panel);
+  }
+  /* the shot runs off the page here: its slot stops at the edge */
+  .ex-fig .shot-slot-line {
+    right: 0;
   }
 }
 .ex-list {
@@ -1774,6 +2228,17 @@ button.step-title:hover {
 .ex-list li:hover::before {
   transform: scaleY(1);
 }
+.ex-list li::before {
+  transition-duration: 220ms;
+}
+.ex-name {
+  transition: translate 220ms var(--ease-out);
+}
+@media (hover: hover) {
+  .ex-list li:hover .ex-name {
+    translate: 4px 0;
+  }
+}
 .ex-name {
   color: var(--ink);
   font-size: 15px;
@@ -1796,6 +2261,120 @@ button.step-title:hover {
 .ex-btn[aria-busy] {
   cursor: progress;
   color: var(--ink-2);
+}
+.ex-btn {
+  position: relative;
+}
+.ex-icon {
+  display: inline-flex;
+}
+/* the exporter at work: a wire along the foot of the button, its five joints lighting in turn */
+.ex-wire {
+  position: absolute;
+  left: 15%;
+  right: 15%;
+  bottom: 4px;
+  height: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--wire-hi);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 300ms var(--ease-out);
+}
+.ex-wire span {
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  border: 1px solid var(--wire-hi);
+  background: var(--ground);
+}
+.ex-btn[data-status="busy"] .ex-wire,
+.ex-btn[data-status="done"] .ex-wire {
+  opacity: 1;
+  transition-duration: 120ms;
+}
+.ex-btn[data-status="done"] .ex-wire span {
+  border-color: var(--mint);
+  background: var(--mint);
+  box-shadow: 0 0 8px -1px var(--mint-3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ex-btn[data-status="busy"] .ex-wire span {
+    animation: ex-joint 700ms steps(1) calc(var(--i) * 140ms) infinite;
+  }
+}
+@keyframes ex-joint {
+  0% {
+    border-color: var(--mint);
+    background: var(--mint);
+  }
+  20% {
+    border-color: var(--wire-hi);
+    background: var(--ground);
+  }
+}
+/* the report rises out of a slot: scrubbed by the scroll on wide screens, once elsewhere */
+.shot-slot {
+  position: relative;
+  clip-path: inset(-40px -40px 0 -40px);
+  view-timeline: --slot block;
+}
+.shot-slot-line {
+  position: absolute;
+  left: -12px;
+  right: -12px;
+  bottom: 0;
+  height: 1px;
+  background: var(--wire-hi);
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) and (min-width: 1024px) {
+  @supports (animation-timeline: view()) {
+    .shot-slot > .shot {
+      transform-origin: 50% 100%;
+      animation: ex-print linear backwards;
+      animation-timeline: --slot;
+      animation-range: cover 0% cover 25%;
+    }
+    .shot-slot-line {
+      animation: ex-slot linear both;
+      animation-timeline: --slot;
+      animation-range: cover 0% cover 25%;
+    }
+  }
+  @supports not (animation-timeline: view()) {
+    .shot-slot[data-rv]:not([data-in]) > .shot {
+      translate: 0 24px;
+    }
+    .shot-slot[data-in] > .shot {
+      transition: translate 700ms var(--ease-out);
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width: 1023px) {
+  .shot-slot[data-rv]:not([data-in]) > .shot {
+    translate: 0 24px;
+  }
+  .shot-slot[data-in] > .shot {
+    transition: translate 700ms var(--ease-out);
+  }
+}
+/* perspective() always comes first in the list */
+@keyframes ex-print {
+  from {
+    transform: perspective(1400px) translateY(42%) rotateX(8deg);
+  }
+}
+@keyframes ex-slot {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 .ex-note {
   margin-top: 10px;
@@ -1821,14 +2400,67 @@ button.step-title:hover {
 }
 .install-n {
   color: var(--ink-3);
+  font-family: var(--headline, var(--display));
   font-size: 28px;
   line-height: 28px;
-  font-stretch: 125%;
-  font-weight: 760;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
 .install-body .body {
   margin-top: 10px;
+}
+/* a wire through the step numbers: grey, filled in mint by the scroll; each
+   number sits on the ground and lights once its step reaches mid-screen */
+.install {
+  position: relative;
+}
+.install::before,
+.install::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: var(--wire-top, 36px);
+  bottom: var(--wire-bottom, 36px);
+  width: 1px;
+  background: var(--wire);
+  pointer-events: none;
+}
+.install::after {
+  background: var(--mint-line);
+  transform-origin: 50% 0;
+  scale: 1 0;
+}
+.install-n {
+  position: relative;
+  z-index: 1;
+  justify-self: start;
+  align-self: start;
+  background: var(--ground);
+  transition:
+    color 240ms var(--ease-out),
+    text-shadow 240ms var(--ease-out);
+}
+.install-step[data-lit] .install-n {
+  color: var(--mint-2);
+  text-shadow: 0 0 18px rgba(78, 139, 95, 0.6);
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .install::after {
+      animation: install-wire linear both;
+      animation-timeline: view();
+      animation-range: cover 25% cover 75%;
+    }
+  }
+  .release:not([data-placeholder]) dd {
+    animation: fade-in 320ms var(--ease-out) calc(var(--i, 0) * 40ms) backwards;
+  }
+}
+@keyframes install-wire {
+  to {
+    scale: 1 1;
+  }
 }
 .install-btn {
   margin-top: 20px;
@@ -2054,14 +2686,15 @@ button.step-title:hover {
     border-color 180ms var(--ease-out),
     box-shadow 180ms var(--ease-out);
 }
+/* the joints always stand a little off the plane, and far off it while it is turned away */
 .vp-joint-l {
   align-self: flex-start;
   margin-bottom: -16px;
-  transform: translate3d(0, 0, calc((1 - var(--p)) * 220px));
+  transform: translate3d(0, 0, calc((1 - var(--p)) * 220px + 36px));
 }
 .vp-joint-r {
   align-self: flex-end;
-  transform: translate3d(0, 0, calc((1 - var(--p)) * 220px));
+  transform: translate3d(0, 0, calc((1 - var(--p)) * 220px + 36px));
 }
 .closing-words {
   display: flex;
@@ -2072,11 +2705,10 @@ button.step-title:hover {
   position: relative;
   margin-top: 64px;
   color: var(--ink);
-  font-stretch: 125%;
-  font-weight: 720;
-  font-size: clamp(36px, calc(3.6vw + 16px), 88px);
-  line-height: 0.98;
-  letter-spacing: -0.03em;
+  font-weight: 560;
+  font-size: calc(clamp(36px, calc(3.6vw + 16px), 88px) * 1.04);
+  line-height: 1;
+  letter-spacing: -0.026em;
   text-wrap: balance;
   max-width: 14ch;
 }
@@ -2113,10 +2745,26 @@ button.step-title:hover {
 .vp:has(.vp-node a:hover, .vp-node a:focus-visible) .vp-lines path {
   stroke: var(--mint-line);
 }
-.vp:has(.vp-node a:hover, .vp-node a:focus-visible) .vp-joint {
+.vp:has(.vp-node a:hover, .vp-node a:focus-visible) .vp-joint,
+.vp[data-arrived] .vp-joint {
   background: var(--mint);
   border-color: var(--mint);
   box-shadow: 0 0 14px -2px var(--mint-3);
+}
+/* the convergence: a mint trace drawn over each sightline, then let go */
+.vp-lines .vp-trace {
+  stroke: var(--mint-line);
+  opacity: 0;
+  transition: opacity 400ms var(--ease-out);
+}
+.vp[data-converge] .vp-trace {
+  opacity: 1;
+  transition: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .vp[data-armed] .vp-lines path {
+    stroke-dashoffset: 1;
+  }
 }
 /* phones: the type takes the whole width, so the joints move under it, either
    side of the button, and their short sightlines meet its top corners */

@@ -7,6 +7,24 @@
   src: url("/vantage/fonts/mona-sans.woff2") format("woff2-variations"), url("/vantage/fonts/mona-sans.woff2") format("woff2");
 }
 
+@font-face {
+  font-family: "Funnel Display Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 800;
+  src: url("/vantage/fonts/funnel-display.woff2") format("woff2-variations"), url("/vantage/fonts/funnel-display.woff2") format("woff2");
+}
+/* Arial Bold, sized and set so a line breaks and sits where Funnel Display's will */
+@font-face {
+  font-family: "Funnel Display Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("LiberationSans-Bold"), local("Helvetica Bold");
+  font-weight: 300 800;
+  size-adjust: 99.5%;
+  ascent-override: 100.5%;
+  descent-override: 25.1%;
+  line-gap-override: 0%;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -67,11 +85,11 @@ body {
 h1 {
   margin: 0;
   color: #ededed;
-  font-size: clamp(32px, 2.4vw + 22px, 56px);
-  line-height: 1;
-  font-stretch: 125%;
-  font-weight: 720;
-  letter-spacing: -0.03em;
+  font-family: "Funnel Display Variable", "Funnel Display Fallback", system-ui, sans-serif;
+  font-size: clamp(33.3px, calc(2.5vw + 22.9px), 58.2px);
+  line-height: 1.02;
+  font-weight: 560;
+  letter-spacing: -0.024em;
   text-wrap: balance;
 }
 .lead {

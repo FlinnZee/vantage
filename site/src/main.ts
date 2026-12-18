@@ -35,9 +35,41 @@ document.addEventListener("pointerdown", (e) => {
 });
 window.matchMedia("(min-width: 1024px)").addEventListener("change", (e) => e.matches && setMenu(false));
 
-/** The link for the section in the middle of the screen turns ink. */
+/** The link for the section in the middle of the screen turns ink, and the nav's joint slides under it. */
 function watchSections() {
+  const bar = $<HTMLElement>(".nav-links")!;
+  const joint = $<HTMLElement>(".nav-joint");
   const links = [...document.querySelectorAll<HTMLAnchorElement>(".nav-links a[data-section]")];
+  let current: string | null = null;
+
+  // each link's centre, read on load, on resize and once the fonts are in, never while scrolling
+  const centres = new Map<string, number>();
+  const place = () => {
+    const x = current ? centres.get(current) : undefined;
+    if (!joint || x == null) {
+      bar.removeAttribute("data-current");
+      return;
+    }
+    // from no section it appears in place; from one link to the next it slides
+    if (!bar.hasAttribute("data-current")) {
+      joint.setAttribute("data-jump", "");
+      requestAnimationFrame(() => requestAnimationFrame(() => joint.removeAttribute("data-jump")));
+    }
+    joint.style.setProperty("--x", `${x}px`);
+    bar.setAttribute("data-current", "");
+  };
+  const measure = () => {
+    for (const l of links) centres.set(l.dataset.section!, l.offsetLeft + l.offsetWidth / 2);
+    place();
+  };
+  let resizing = 0;
+  window.addEventListener("resize", () => {
+    window.clearTimeout(resizing);
+    resizing = window.setTimeout(measure, 150);
+  });
+  void document.fonts.ready.then(measure);
+  measure();
+
   const io = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
@@ -46,6 +78,11 @@ function watchSections() {
         if (!link) continue;
         if (e.isIntersecting) link.setAttribute("aria-current", "location");
         else link.removeAttribute("aria-current");
+      }
+      const now = links.find((l) => l.hasAttribute("aria-current"))?.dataset.section ?? null;
+      if (now !== current) {
+        current = now;
+        place();
       }
     },
     { rootMargin: "-45% 0px -54% 0px" },
@@ -86,7 +123,8 @@ createRoot($("#hero-board")!).render(createElement(HeroBoard, { strip: $<HTMLEle
 function sectionsReady() {
   watchSections();
   const target = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
-  target?.scrollIntoView({ block: "start" });
+  // straight there: the page scrolls smoothly, but a link from outside should not glide through every section
+  target?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
 // Everything below the hero is its own chunk, fetched once the first screen has

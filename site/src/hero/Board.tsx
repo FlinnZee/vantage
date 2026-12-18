@@ -1,21 +1,24 @@
 // The demo board: SVG wires under DOM tiles, in the preset's design box. Tiles
 // are buttons in landing order with a roving tab stop; their cards open on
-// hover, focus or tap (see TileCard).
+// hover, focus or tap (see TileCard). After the run a tile can be dragged off
+// its place (drag.ts): the board moves it and redraws its wires without a render.
 
-import { forwardRef, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
+import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type Ref, type RefObject } from "react";
 import type { Entity } from "@app/engine/types";
 import { cn } from "@app/lib/cn";
 import { LANDINGS } from "../data/script";
 import { LEADS, LINKS, entity, sourceName } from "../data/demo";
 import type { Preset } from "../data/layouts";
 import { TypeTile } from "../ui/Tile";
-import { wireClear, type Box } from "./geometry";
+import { wireClear, type Box, type Pt } from "./geometry";
+import { SPRING, play } from "./springs";
 import type { RunState } from "./run";
 import { CONFIDENCE_META, SEVERITY_LABEL, topSeverity, typeInfo } from "../data/types";
 
 const SEV_HEX = { critical: "#ff6b62", high: "#ff9a57", medium: "#e9cd68", low: "#8fa3c0", info: "#7a7a7a" } as const;
 const FLIGHT = "cubic-bezier(.16,1,.3,1)";
 const SNAP = "cubic-bezier(.34,1.56,.64,1)";
+const ZERO: Pt = { x: 0, y: 0 };
 
 export const ORDER = LANDINGS.map((l) => l.label);
 const ENTS = ORDER.map((label) => entity(label));
@@ -58,16 +61,47 @@ function labelBox(p: Preset, label: string): Box | null {
   return { x: spot.x - w / 2, y, w, h };
 }
 
-function Wire({ p, from, to, drawn, instant, hot }: { p: Preset; from: string; to: string; drawn: boolean; instant: boolean; hot: boolean }) {
-  const a = entity(from);
-  const b = entity(to);
-  const w = wireClear(p.tiles[from], sizeOf(p, a), labelBox(p, from), p.tiles[to], sizeOf(p, b), labelBox(p, to));
+const shift = (b: Box | null, o: Pt): Box | null => (b ? { ...b, x: b.x + o.x, y: b.y + o.y } : null);
+
+/** A wire as drawn, with any tile that was dragged off its place moved by its offset, name and all. */
+export function wireOf(p: Preset, from: string, to: string, offsets?: ReadonlyMap<string, Pt>) {
+  const oa = offsets?.get(from) ?? ZERO;
+  const ob = offsets?.get(to) ?? ZERO;
+  const a = p.tiles[from];
+  const b = p.tiles[to];
+  return wireClear(
+    { x: a.x + oa.x, y: a.y + oa.y },
+    sizeOf(p, entity(from)),
+    shift(labelBox(p, from), oa),
+    { x: b.x + ob.x, y: b.y + ob.y },
+    sizeOf(p, entity(to)),
+    shift(labelBox(p, to), ob),
+  );
+}
+
+interface WireProps {
+  p: Preset;
+  from: string;
+  to: string;
+  drawn: boolean;
+  instant: boolean;
+  hot: boolean;
+  /** hands the line and its joint to the board, which moves them while a tile is dragged */
+  bind: (key: string, line: SVGLineElement | null, joint: SVGRectElement | null) => void;
+}
+
+function Wire({ p, from, to, drawn, instant, hot, bind }: WireProps) {
+  const w = wireOf(p, from, to);
   const line = useRef<SVGLineElement>(null);
   const joint = useRef<SVGRectElement>(null);
   useLayoutEffect(() => {
+    bind(`${from}>${to}`, line.current, joint.current);
+    return () => bind(`${from}>${to}`, null, null);
+  }, [bind, from, to]);
+  useLayoutEffect(() => {
     if (!drawn || instant) return;
-    line.current?.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 320, easing: FLIGHT, fill: "backwards" });
-    joint.current?.animate([{ transform: "scale(0)" }, { transform: "scale(1)" }], { duration: 160, delay: 300, easing: SNAP, fill: "backwards" });
+    play(line.current, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 320, easing: FLIGHT });
+    play(joint.current, [{ transform: "scale(0)" }, { transform: "scale(1)" }], { duration: 160, delay: 300, easing: SNAP });
   }, [drawn, instant]);
   return (
     <g className="hb-wire" data-on={drawn || undefined} data-hot={hot || undefined}>
@@ -98,38 +132,54 @@ const Tile = forwardRef<HTMLButtonElement, TileProps>(function Tile({ p, e, inde
   const body = useRef<HTMLSpanElement>(null);
   const face = useRef<HTMLSpanElement>(null);
   const shadow = useRef<HTMLSpanElement>(null);
+  const ring = useRef<HTMLSpanElement>(null);
   const landing = LANDINGS[index];
   const pointer = useRef("mouse");
 
   // fly out of whatever found it, then pop like a new node on the board
   useLayoutEffect(() => {
-    if (!landed || s.instant || e.seed) return;
+    if (!landed || s.instant) return;
+    // the seed is where the lens folds down: a ring spreads from it as it touches
+    if (e.seed) {
+      play(ring.current, [{ transform: "scale(1)", opacity: 0.6 }, { transform: "scale(2.2)", opacity: 0 }], { duration: 560, easing: FLIGHT, fill: "none" });
+      return;
+    }
     const parent = LINKS.find((l) => l.to === e.label)?.from;
     const from = parent ? p.tiles[parent] : spot;
     const dx = landing.drop ? 0 : from.x - spot.x;
     const dy = landing.drop ? -14 : from.y - spot.y;
-    body.current?.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }], {
+    // the flight is its own property, so it adds to the height the tile stands at
+    play(body.current, [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], {
       duration: landing.drop ? 260 : 520,
       easing: landing.drop ? SNAP : FLIGHT,
-      fill: "backwards",
     });
     // it arrives lifted off the board and settles onto it, its shadow tightening under it
-    face.current?.animate(
+    play(
+      face.current,
       [
         { transform: "translateZ(26px) scale(.6)", opacity: 0 },
         { opacity: 1, offset: 0.4 },
         { transform: "translateZ(0) scale(1)", opacity: 1 },
       ],
-      { duration: 680, easing: SNAP, fill: "backwards" },
+      SPRING.pop,
     );
-    shadow.current?.animate(
+    // its own property, so the shadow stays down on the plane under the raised tile
+    play(
+      shadow.current,
       [
-        { transform: "scale(.5)", opacity: 0 },
-        { transform: "scale(1.25)", opacity: 0.35, offset: 0.4 },
-        { transform: "scale(1)", opacity: 1 },
+        { scale: ".5", opacity: 0 },
+        { scale: "1.25", opacity: 0.35, offset: 0.4 },
+        { scale: "1", opacity: 1 },
       ],
-      { duration: 680, easing: FLIGHT, fill: "backwards" },
+      { ...SPRING.pop, easing: FLIGHT },
     );
+    // and a ring spreads over the board where it touches down
+    play(ring.current, [{ transform: "scale(1)", opacity: 0.6 }, { transform: "scale(1.7)", opacity: 0 }], {
+      duration: 460,
+      delay: landing.drop ? 200 : 420,
+      easing: FLIGHT,
+      fill: "none",
+    });
     // landing with a finding: one flash in the colour of the worst one
     if (tint) flash(face.current, tint, 200);
   }, [landed]); // only when it lands, not when its tone changes later
@@ -173,6 +223,7 @@ const Tile = forwardRef<HTMLButtonElement, TileProps>(function Tile({ p, e, inde
       onBlur={() => onActivate(null, "focus")}
       onKeyDown={(ev) => onKey(ev, index)}
     >
+      <span ref={ring} className="hb-ring" aria-hidden />
       <span ref={body} className="hb-body">
         <span ref={shadow} className="hb-shadow" aria-hidden />
         <span ref={face} className="hb-face">
@@ -191,14 +242,28 @@ const Tile = forwardRef<HTMLButtonElement, TileProps>(function Tile({ p, e, inde
 
 function flash(el: HTMLElement | null, sev: keyof typeof SEV_HEX, delay: number) {
   const c = SEV_HEX[sev];
-  el?.animate(
+  play(
+    el,
     [
       { filter: "drop-shadow(0 0 0 transparent)" },
       { filter: `drop-shadow(0 0 9px ${c})`, offset: 0.35 },
       { filter: "drop-shadow(0 0 0 transparent)" },
     ],
-    { duration: 520, delay, easing: "ease-out" },
+    { duration: 520, delay, easing: "ease-out", fill: "none" },
   );
+}
+
+/** What the page can do to the board without a render: drag a tile off its place, wires and all. */
+export interface BoardHandle {
+  /** moves a tile (dx, dy) design pixels off its place and redraws its wires; (0, 0) puts it back */
+  moveTile(label: string, dx: number, dy: number): void;
+  offset(label: string): Pt;
+  /** where a link's wire is drawn now */
+  wire(from: string, to: string): ReturnType<typeof wireOf>;
+  /** the signal that runs along a wire after the run */
+  signal(): SVGRectElement | null;
+  /** every tile back where the case put it */
+  reset(): void;
 }
 
 interface BoardProps {
@@ -209,9 +274,62 @@ interface BoardProps {
   tiles: RefObject<(HTMLButtonElement | null)[]>;
   onActivate: TileProps["onActivate"];
   onKey: TileProps["onKey"];
+  handle?: Ref<BoardHandle>;
 }
 
-export function Board({ p, s, stop, hot, tiles, onActivate, onKey }: BoardProps) {
+export function Board({ p, s, stop, hot, tiles, onActivate, onKey, handle }: BoardProps) {
+  const wires = useRef(new Map<string, { line: SVGLineElement; joint: SVGRectElement }>());
+  const offsets = useRef(new Map<string, Pt>());
+  const preset = useRef(p);
+  preset.current = p;
+  const amb = useRef<SVGRectElement>(null);
+  const bind = useCallback((key: string, line: SVGLineElement | null, joint: SVGRectElement | null) => {
+    if (line && joint) wires.current.set(key, { line, joint });
+    else wires.current.delete(key);
+  }, []);
+
+  const moveTile = useCallback(
+    (label: string, dx: number, dy: number) => {
+      const p = preset.current;
+      if (dx || dy) offsets.current.set(label, { x: dx, y: dy });
+      else offsets.current.delete(label);
+      const el = tiles.current[ORDER.indexOf(label)];
+      // translate, not left and top: nothing is laid out again while it moves
+      if (el) el.style.translate = dx || dy ? `${dx}px ${dy}px` : "";
+      for (const l of LINKS) {
+        if (l.from !== label && l.to !== label) continue;
+        const w = wires.current.get(`${l.from}>${l.to}`);
+        if (!w) continue;
+        const g = wireOf(p, l.from, l.to, offsets.current);
+        w.line.setAttribute("x1", String(g.x1));
+        w.line.setAttribute("y1", String(g.y1));
+        w.line.setAttribute("x2", String(g.x2));
+        w.line.setAttribute("y2", String(g.y2));
+        w.joint.setAttribute("x", String(g.mx - 3));
+        w.joint.setAttribute("y", String(g.my - 3));
+      }
+    },
+    [tiles],
+  );
+  const reset = useCallback(() => {
+    for (const label of [...offsets.current.keys()]) moveTile(label, 0, 0);
+  }, [moveTile]);
+
+  useImperativeHandle(
+    handle,
+    () => ({
+      moveTile,
+      offset: (label) => offsets.current.get(label) ?? ZERO,
+      wire: (from, to) => wireOf(preset.current, from, to, offsets.current),
+      signal: () => amb.current,
+      reset,
+    }),
+    [moveTile, reset],
+  );
+
+  // the other layout starts with every tile where the case put it
+  useLayoutEffect(() => reset, [p.name, reset]);
+
   return (
     <>
       <svg className="hb-wires" width={p.w} height={p.h} aria-hidden>
@@ -224,8 +342,10 @@ export function Board({ p, s, stop, hot, tiles, onActivate, onKey }: BoardProps)
             drawn={s.landed > ORDER.indexOf(l.to)}
             instant={s.instant}
             hot={hot === l.from || hot === l.to}
+            bind={bind}
           />
         ))}
+        <rect ref={amb} className="hb-amb" x={-2.5} y={-2.5} width={5} height={5} rx={1.2} />
       </svg>
       {ENTS.map((e, i) => (
         <Tile

@@ -3,10 +3,14 @@
 // fits on the screen.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Ln } from "../motion/Ln";
+import { useReveal } from "../motion/reveal";
 
+/** `title` is plain text for one line, or Ln lines of its own. */
 export function Margin({ id, title, lead, children }: { id: string; title: ReactNode; lead: ReactNode; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(false);
+  useReveal(ref);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -22,11 +26,11 @@ export function Margin({ id, title, lead, children }: { id: string; title: React
   }, []);
   return (
     <div className="split-margin">
-      <div ref={ref} className="margin-in" data-sticky={fits || undefined}>
+      <div ref={ref} className="margin-in" data-sticky={fits || undefined} data-rv>
         <h2 className="h2" id={`${id}-title`}>
-          {title}
+          {typeof title === "string" ? <Ln>{title}</Ln> : title}
         </h2>
-        <p className="lead margin-lead">{lead}</p>
+        <p className="lead margin-lead rv-in">{lead}</p>
         {children}
       </div>
     </div>

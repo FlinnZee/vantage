@@ -2,7 +2,7 @@
 // up close, with margin notes on what each mark means. Below 1280px it becomes a
 // tree in the same language.
 
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import type { Confidence, Severity } from "@app/engine/types";
 import { FINDINGS_BY_SEVERITY, entity, methodSentence, sourceName } from "../data/demo";
 import { READ_FIGURE } from "../data/layouts";
@@ -15,6 +15,9 @@ import { SevPill } from "../ui/SevPill";
 import { TypeTile } from "../ui/Tile";
 import { Annotation } from "../ui/Annotation";
 import { CONFIDENCE_META } from "../data/types";
+import { onReveal, useReveal } from "../motion/reveal";
+import { disarm, useArm } from "../motion/useArm";
+import { SecHead } from "./SecHead";
 
 const ACCOUNTS = ["GitHub", "Mastodon", "Reddit", "Keybase", "Codeberg", "Chess.com", "Strava"].filter((l) => entity(l).source === "Username footprint").length;
 const breach = entity("ExampleShop").findings![0];
@@ -138,12 +141,28 @@ interface Geometry {
   leaders: { id: string; points: [number, number][]; tick: [number, number, number, number] }[];
 }
 
+/** where it leads: ada-quill to GitHub to the email to the shop that lost it (indices into READ_FIGURE.links) */
+const PASS = [1, 3, 5];
+const NOTED = new Set(NOTES.map((n) => n.card));
+
 function SpatialFigure() {
   const box = useRef<HTMLDivElement>(null);
   const fig = useRef<HTMLDivElement>(null);
+  const lines = useRef<SVGSVGElement>(null);
   const cards = useRef(new Map<string, HTMLDivElement>());
   const notes = useRef(new Map<string, HTMLParagraphElement>());
+  const wireEls = useRef<(SVGGElement | null)[]>([]);
+  const leaderEls = useRef(new Map<string, SVGGElement>());
   const [geo, setGeo] = useState<Geometry | null>(null);
+  const [hot, setHot] = useState<string | null>(null);
+  const [pass, setPass] = useState(false);
+  const armed = useArm(fig);
+  /** the cards are landing: measuring waits until they are down */
+  const busy = useRef(false);
+  const pending = useRef(false);
+  const remeasure = useRef(() => {});
+  const geoNow = useRef<Geometry | null>(null);
+  geoNow.current = geo;
 
   // the figure is drawn at its design size and scaled to fit, so cards and notes keep their proportions
   useLayoutEffect(() => {
@@ -151,7 +170,7 @@ function SpatialFigure() {
     const root = fig.current;
     if (!outer || !root) return;
     const fitScale = () => root.style.setProperty("--k", String(Math.min(1, outer.clientWidth / READ_FIGURE.w)));
-    const measure = () => {
+    const read = () => {
       const k = Math.min(1, outer.clientWidth / READ_FIGURE.w);
       const fr = root.getBoundingClientRect();
       if (!fr.width || !k) return;
@@ -209,6 +228,20 @@ function SpatialFigure() {
       });
       setGeo({ wires, leaders });
     };
+    // Read the figure flat: the stand-up tilts the box, and a tilted read would bake the tilt
+    // into every wire. Off and back on in one task, so nothing paints in between. Never while
+    // the cards are landing either: their parts are off their places then.
+    const measure = () => {
+      if (busy.current) {
+        pending.current = true;
+        return;
+      }
+      const was = outer.style.animation;
+      outer.style.animation = "none";
+      read();
+      outer.style.animation = was;
+    };
+    remeasure.current = measure;
     const both = () => {
       fitScale();
       measure();
@@ -220,31 +253,110 @@ function SpatialFigure() {
     return () => ro.disconnect();
   }, []);
 
+  // assemble once, when a third of the figure is on screen and has stayed there a moment
+  const hasGeo = !!geo;
+  const played = useRef(false);
+  useEffect(() => {
+    const outer = box.current;
+    const root = fig.current;
+    if (!armed || !hasGeo || !outer || !root || played.current) return;
+    const timers: number[] = [];
+    const later = (fn: () => void, ms: number) => timers.push(window.setTimeout(fn, ms));
+    let dead = false;
+    const stop = onReveal(outer, { rootMargin: "0px", threshold: 0.35, dwell: 150 }, () => {
+      played.current = true;
+      busy.current = true;
+      void import("./choreo").then(({ assembleRead, passRead }) => {
+        if (dead) return;
+        disarm(root);
+        const end = assembleRead({
+          cards: cards.current,
+          wires: READ_FIGURE.links.map(([, to], i) => ({ to, g: wireEls.current[i] })),
+          notes: NOTES.map((n) => ({ card: n.card, p: notes.current.get(n.id), g: leaderEls.current.get(n.id) })),
+        });
+        later(() => {
+          busy.current = false;
+          if (pending.current) {
+            pending.current = false;
+            remeasure.current();
+          }
+        }, end);
+        // then, once, where it leads: a signal follows the case from what you typed to the breach
+        later(() => {
+          const svg = lines.current;
+          const g = geoNow.current;
+          if (!svg || !g) return;
+          const at = passRead(
+            svg,
+            PASS.map((i) => [
+              [g.wires[i].x1, g.wires[i].y1],
+              [g.wires[i].x2, g.wires[i].y2],
+            ]),
+            cards.current.get("ExampleShop")?.querySelector(".card-findings"),
+          );
+          later(() => setPass(true), at);
+          later(() => setPass(false), at + 1200);
+        }, 2400);
+      });
+    });
+    return () => {
+      dead = true;
+      stop();
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [armed, hasGeo]);
+
+  // a card and its notes light together under the pointer
+  const enter = (label: string) => (e: PointerEvent) => {
+    if (e.pointerType === "mouse" && NOTED.has(label)) setHot(label);
+  };
+  const leave = () => setHot(null);
+
   return (
     <div className="rf-box" ref={box}>
-      <div className="rf" ref={fig}>
-        <svg className="rf-lines" width={READ_FIGURE.w} height={READ_FIGURE.h} aria-hidden>
+      <div className="rf" ref={fig} data-hot={hot ? "" : undefined}>
+        <svg className="rf-lines" width={READ_FIGURE.w} height={READ_FIGURE.h} aria-hidden ref={lines}>
           {geo?.wires.map((w, i) => (
-            <g key={i} className="rf-wire">
-              <line x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} />
+            <g
+              key={i}
+              className="rf-wire"
+              ref={(el) => {
+                wireEls.current[i] = el;
+              }}
+            >
+              <line className="draw" pathLength={1} x1={w.x1} y1={w.y1} x2={w.x2} y2={w.y2} />
               <rect x={w.mx - 3} y={w.my - 3} width={6} height={6} rx={1.5} />
             </g>
           ))}
-          {geo?.leaders.map((l) => (
-            <g key={l.id} className="rf-leader">
-              <polyline points={l.points.map((p) => p.join(",")).join(" ")} />
-              <line x1={l.tick[0]} y1={l.tick[1]} x2={l.tick[2]} y2={l.tick[3]} />
-            </g>
-          ))}
+          {geo?.leaders.map((l) => {
+            const card = NOTES.find((n) => n.id === l.id)!.card;
+            return (
+              <g
+                key={l.id}
+                className="rf-leader"
+                data-hot={hot === card || undefined}
+                data-pass={(pass && l.id === "breach") || undefined}
+                ref={(el) => {
+                  if (el) leaderEls.current.set(l.id, el);
+                }}
+              >
+                <polyline className="draw" pathLength={1} points={l.points.map((p) => p.join(",")).join(" ")} />
+                <line x1={l.tick[0]} y1={l.tick[1]} x2={l.tick[2]} y2={l.tick[3]} />
+              </g>
+            );
+          })}
         </svg>
         {Object.entries(READ_FIGURE.cards).map(([label, at]) => (
           <div
             key={label}
             className="rf-card"
+            data-hot={hot === label || undefined}
             ref={(el) => {
               if (el) cards.current.set(label, el);
             }}
             style={{ left: at.x, top: at.y }}
+            onPointerEnter={enter(label)}
+            onPointerLeave={leave}
           >
             <EntityCard e={entity(label)} lead={label === "adaquill"} />
           </div>
@@ -253,10 +365,14 @@ function SpatialFigure() {
           <p
             key={n.id}
             className="anno rf-note"
+            data-hot={hot === n.card || undefined}
+            data-pass={(pass && n.id === "breach") || undefined}
             ref={(el) => {
               if (el) notes.current.set(n.id, el);
             }}
             style={{ left: n.box.x, top: n.box.y, width: n.box.w }}
+            onPointerEnter={enter(n.card)}
+            onPointerLeave={leave}
           >
             {n.mark && <span className="anno-mark">{n.mark}</span>}
             <b>{n.title}</b> {n.text}
@@ -269,9 +385,14 @@ function SpatialFigure() {
 
 function TreeItem({ label, children }: { label: string; children?: ReactNode }) {
   const notes = NOTES.filter((n) => n.card === label);
+  const row = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  // each row slides off the line once; the line itself is drawn by the scroll where it can be
+  useReveal(row, { rootMargin: "0px", threshold: 0.2 });
+  useReveal(list, { rootMargin: "0px", threshold: 0.2 });
   return (
     <li className="rt-item">
-      <div className="rt-row">
+      <div className="rt-row" ref={row} data-rv>
         <EntityCard e={entity(label)} lead={label === "adaquill"} className="rt-card" />
         {notes.length > 0 && (
           <div className="rt-notes">
@@ -283,7 +404,11 @@ function TreeItem({ label, children }: { label: string; children?: ReactNode }) 
           </div>
         )}
       </div>
-      {children && <ol className="rt-list">{children}</ol>}
+      {children && (
+        <ol className="rt-list" ref={list} data-rv>
+          {children}
+        </ol>
+      )}
     </li>
   );
 }
@@ -314,7 +439,32 @@ function Specimen({ children }: { children: ReactNode }) {
   return <span className="spec-mark" aria-hidden>{children}</span>;
 }
 
+/** The legend's marks perform once, as they come into view (choreo.ts). */
+function useLegendMarks(list: RefObject<HTMLUListElement | null>) {
+  const armed = useArm(list);
+  useEffect(() => {
+    const ul = list.current;
+    if (!armed || !ul) return;
+    const timers: number[] = [];
+    let dead = false;
+    const stop = onReveal(ul, { rootMargin: "0px", threshold: 0.4, dwell: 150 }, () =>
+      import("./choreo").then(({ performLegend }) => {
+        if (dead) return;
+        performLegend(ul, (fn, ms) => timers.push(window.setTimeout(fn, ms)));
+        disarm(ul);
+      }),
+    );
+    return () => {
+      dead = true;
+      stop();
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [armed, list]);
+}
+
 function Legend() {
+  const marks = useRef<HTMLUListElement>(null);
+  useLegendMarks(marks);
   const high = FINDINGS_BY_SEVERITY.high ?? 0;
   const medium = FINDINGS_BY_SEVERITY.medium ?? 0;
   const total = Object.values(FINDINGS_BY_SEVERITY).reduce((a, b) => a + b, 0);
@@ -347,7 +497,7 @@ function Legend() {
         </p>
 
         <h3 className="h3 legend-h">What the marks mean</h3>
-        <ul className="legend-rows legend-marks">
+        <ul className="legend-rows legend-marks" ref={marks}>
           <li>
             <Specimen>
               <TypeTile type="username" size={28} state="seed" className="tt-bevel" />
@@ -357,7 +507,7 @@ function Legend() {
           <li>
             <Specimen>
               <svg width="56" height="12" viewBox="0 0 56 12" className="spec-wire">
-                <line x1="0" y1="6" x2="56" y2="6" />
+                <line className="draw" pathLength={1} x1="0" y1="6" x2="56" y2="6" />
                 <rect x="25" y="3" width="6" height="6" rx="1.5" />
               </svg>
             </Specimen>
@@ -403,14 +553,9 @@ export function Read() {
   return (
     <section className="sec" id="read" aria-labelledby="read-title">
       <div className="wrap">
-        <div className="sec-head">
-          <h2 className="h2" id="read-title">
-            How to read the board
-          </h2>
-          <p className="lead">
-            Zoom in and every tile becomes a card that says what it is, how it was found and how far to trust it. The marks mean the same thing in every view.
-          </p>
-        </div>
+        <SecHead id="read" title="How to read the board">
+          Zoom in and every tile becomes a card that says what it is, how it was found and how far to trust it. The marks mean the same thing in every view.
+        </SecHead>
         <figure className="read-fig">
           <SpatialFigure />
           <TreeFigure />
