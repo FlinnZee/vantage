@@ -3,7 +3,7 @@
   "private": true,
   "version": "2.1.0",
   "type": "module",
-  "description": "Vantage — OSINT link-analysis investigation workbench",
+  "description": "Vantage \u2014 OSINT link-analysis investigation workbench",
   "author": "dr.v0id",
   "license": "MIT",
   "scripts": {
@@ -15,17 +15,9 @@
     "tauri": "tauri",
     "icons": "tauri icon src-tauri/app-icon.png",
     "backend:dev": "backend/.venv/bin/python backend/server.py --dev",
-    "backend:dev:win": "backend\\.venv\\Scripts\\python.exe backend\\server.py --dev",
-    "site:prepare": "node site/scripts/prepare.mjs",
-    "site:data": "node site/scripts/data.mjs",
-    "site:sources": "node site/scripts/sources.mjs",
-    "site:dev": "npm run site:prepare && vite --config site/vite.config.ts --port 5124 --strictPort",
-    "site:build": "npm run site:prepare && tsc --noEmit -p site && vite build --config site/vite.config.ts",
-    "site:preview": "vite preview --config site/vite.config.ts --port 5126 --strictPort",
-    "site:og": "node site/scripts/og.mjs"
+    "backend:dev:win": "backend\\.venv\\Scripts\\python.exe backend\\server.py --dev"
   },
   "dependencies": {
-    "@fontsource-variable/funnel-display": "5.3.1",
     "@fontsource-variable/martian-mono": "^5.3.1",
     "@fontsource-variable/mona-sans": "^5.3.1",
     "@phosphor-icons/react": "^2.1.10",

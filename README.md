@@ -15,7 +15,7 @@ add more sources.
 
 <a href="https://github.com/FlinnZee/vantage/releases/latest"><b>Download now</b></a>
 &nbsp;&nbsp;&nbsp;&nbsp;
-<a href="https://flinnzee.github.io/vantage/">Website</a>
+<a href="https://vantage-osint.pages.dev/">Website</a>
 &nbsp;&nbsp;&nbsp;&nbsp;
 <a href="INSTALL.md">Install guide</a>
 &nbsp;&nbsp;&nbsp;&nbsp;

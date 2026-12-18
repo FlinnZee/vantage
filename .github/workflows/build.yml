@@ -6,11 +6,9 @@ on:
       - "**"
     tags:
       - "v*"
-    # the website and the screenshots do not change the installer
+    # the screenshots and the docs do not change the installer
     paths-ignore:
-      - "site/**"
       - ".github/assets/**"
-      - ".github/workflows/pages.yml"
       - "README.md"
       - "INSTALL.md"
       - "SECURITY.md"
