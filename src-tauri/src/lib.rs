@@ -4,6 +4,7 @@ mod backend;
 mod commands;
 #[cfg(windows)]
 mod job;
+mod lifecycle;
 mod window;
 
 use tauri::{Manager, RunEvent};
@@ -38,6 +39,10 @@ pub fn run() {
             commands::restart_backend
         ])
         .setup(|app| {
+            lifecycle::note(
+                app.handle(),
+                &format!("started {}", app.package_info().version),
+            );
             backend::start(app.handle());
             window::create_main(app.handle())?;
             Ok(())
@@ -47,6 +52,9 @@ pub fn run() {
 
     app.run(|app, event| {
         if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            if let RunEvent::Exit = event {
+                lifecycle::note(app, "exited");
+            }
             app.state::<Backend>().shutdown();
         }
     });

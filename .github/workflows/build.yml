@@ -263,20 +263,60 @@ jobs:
           Start-Sleep -Seconds 8
           if ($running.HasExited) { throw "Vantage closed by itself after starting (code $($running.ExitCode))." }
 
-          # Close it the way a user does. This also checks that the window is
-          # allowed to close once the open case has been saved.
-          $running.Refresh()
-          if ($running.MainWindowHandle -ne [IntPtr]::Zero -and $running.CloseMainWindow()) {
-            if (-not $running.WaitForExit(20000)) {
-              # leave enough behind to tell a hung page from a process that will not exit
-              Get-Process | Where-Object { $_.ProcessName -match 'vantage|msedgewebview2' } |
-                Format-Table Id, ProcessName, MainWindowHandle, Responding, StartTime -AutoSize | Out-String | Write-Host
-              throw "Vantage did not close within 20 seconds of being asked."
+          # Close it the way a user does: WM_CLOSE to the app's visible window,
+          # found by title rather than trusting .NET's guess at the main window.
+          Add-Type -TypeDefinition @"
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public static class AppWindows {
+            delegate bool EnumProc(IntPtr h, IntPtr p);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr p);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+            public static List<string> Describe(uint pid) {
+              var found = new List<string>();
+              EnumWindows((h, p) => {
+                uint owner; GetWindowThreadProcessId(h, out owner);
+                if (owner == pid) {
+                  var t = new StringBuilder(256); var c = new StringBuilder(256);
+                  GetWindowText(h, t, 256); GetClassName(h, c, 256);
+                  found.Add(h.ToInt64() + " visible=" + IsWindowVisible(h) + " class=" + c + " title=" + t);
+                }
+                return true;
+              }, IntPtr.Zero);
+              return found;
             }
-            Write-Host "Vantage closed normally."
-          } else {
-            Write-Host "::warning::No window to close on this runner; stopping the process instead."
-            Stop-Process -Id $running.Id -Force
+            public static IntPtr Find(uint pid, string title) {
+              IntPtr hit = IntPtr.Zero;
+              EnumWindows((h, p) => {
+                uint owner; GetWindowThreadProcessId(h, out owner);
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                if (owner == pid && IsWindowVisible(h) && t.ToString() == title) { hit = h; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return hit;
+            }
+          }
+          "@
+          $log = Join-Path $env:LOCALAPPDATA "io.drv0id.vantage\logs\lifecycle.log"
+          [AppWindows]::Describe([uint32]$running.Id) | ForEach-Object { Write-Host "window: $_" }
+          $hwnd = [AppWindows]::Find([uint32]$running.Id, "Vantage")
+          if ($hwnd -eq [IntPtr]::Zero) { throw "Vantage has no visible window to close." }
+          $closeClock = [System.Diagnostics.Stopwatch]::StartNew()
+          [void][AppWindows]::PostMessage($hwnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+          if (-not $running.WaitForExit(20000)) {
+            Get-Process | Where-Object { $_.ProcessName -match 'vantage|msedgewebview2' } |
+              Format-Table Id, ProcessName, MainWindowHandle, Responding, StartTime -AutoSize | Out-String | Write-Host
+            [AppWindows]::Describe([uint32]$running.Id) | ForEach-Object { Write-Host "window: $_" }
+            if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "lifecycle: $_" } }
+            throw "Vantage did not close within 20 seconds of being asked."
+          }
+          Write-Host "Vantage closed $([math]::Round($closeClock.Elapsed.TotalSeconds, 2)) s after being asked."
+          if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "lifecycle: $_" } }
+          if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch "quitting from the shell" -Quiet)) {
+            Write-Host "::warning::The page did not close the window itself; the shell's fallback quit the app."
           }
           $deadline = (Get-Date).AddSeconds(15)
           while (Get-Engine) {

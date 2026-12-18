@@ -15,6 +15,10 @@ pub const MAIN: &str = "main";
 
 const SHOW_FALLBACK: Duration = Duration::from_secs(4);
 
+/// How long the page gets to save the open case after a close request. The
+/// page itself gives up waiting for the disk after 3 seconds.
+const CLOSE_FALLBACK: Duration = Duration::from_secs(4);
+
 pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     let config = app
         .config()
@@ -51,7 +55,31 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindo
         .build()?;
 
     show_if_still_hidden(window.clone());
+    quit_if_close_stalls(&window);
     Ok(window)
+}
+
+/// The page listens for close requests so it can save the open case first,
+/// and while it listens Tauri leaves the closing to it. Whatever goes wrong
+/// in the page, a close request must still end the app: if it is still
+/// running a few seconds later, quit from here. Quitting (rather than
+/// destroying the window) also stops the engine through the normal exit path.
+fn quit_if_close_stalls<R: Runtime>(window: &WebviewWindow<R>) {
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event {
+            crate::lifecycle::note(&app, "close requested");
+            let app = app.clone();
+            thread::spawn(move || {
+                thread::sleep(CLOSE_FALLBACK);
+                crate::lifecycle::note(
+                    &app,
+                    "the page did not close the window; quitting from the shell",
+                );
+                app.exit(0);
+            });
+        }
+    });
 }
 
 /// Brings the existing window forward, used when a second copy is launched.
