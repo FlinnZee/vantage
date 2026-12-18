@@ -15,10 +15,6 @@ pub const MAIN: &str = "main";
 
 const SHOW_FALLBACK: Duration = Duration::from_secs(4);
 
-/// How long the page gets to save the open case after a close request before
-/// the window is closed anyway. The page itself gives up after 3 seconds.
-const CLOSE_FALLBACK: Duration = Duration::from_secs(6);
-
 pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     let config = app
         .config()
@@ -55,28 +51,7 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindo
         .build()?;
 
     show_if_still_hidden(window.clone());
-    close_even_if_unresponsive(&window);
     Ok(window)
-}
-
-/// The page listens for close requests so it can save the open case first, and
-/// while it listens Tauri leaves closing to it. If the page is hung or its
-/// renderer has crashed, that would leave a window that Alt+F4 and the close
-/// button cannot shut, so close it from here once the page has had its chance.
-fn close_even_if_unresponsive<R: Runtime>(window: &WebviewWindow<R>) {
-    let target = window.clone();
-    window.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { .. } = event {
-            let target = target.clone();
-            thread::spawn(move || {
-                thread::sleep(CLOSE_FALLBACK);
-                // an error only means the page closed it already
-                if target.destroy().is_ok() {
-                    log::warn!("the page did not close the window after a close request; closed it from the shell");
-                }
-            });
-        }
-    });
 }
 
 /// Brings the existing window forward, used when a second copy is launched.

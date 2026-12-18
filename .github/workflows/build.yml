@@ -267,7 +267,12 @@ jobs:
           # allowed to close once the open case has been saved.
           $running.Refresh()
           if ($running.MainWindowHandle -ne [IntPtr]::Zero -and $running.CloseMainWindow()) {
-            if (-not $running.WaitForExit(20000)) { throw "Vantage did not close within 20 seconds of being asked." }
+            if (-not $running.WaitForExit(20000)) {
+              # leave enough behind to tell a hung page from a process that will not exit
+              Get-Process | Where-Object { $_.ProcessName -match 'vantage|msedgewebview2' } |
+                Format-Table Id, ProcessName, MainWindowHandle, Responding, StartTime -AutoSize | Out-String | Write-Host
+              throw "Vantage did not close within 20 seconds of being asked."
+            }
             Write-Host "Vantage closed normally."
           } else {
             Write-Host "::warning::No window to close on this runner; stopping the process instead."

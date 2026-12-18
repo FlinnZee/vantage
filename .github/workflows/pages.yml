@@ -9,8 +9,15 @@ on:
       - main
     paths:
       - "site/**"
+      # the site also reuses these parts of the app
       - "src/styles/**"
       - "src/brand/**"
+      - "src/demo/**"
+      - "src/lib/**"
+      - "src/report/**"
+      - "src/three/**"
+      - "src/engine/types.ts"
+      - "src/version.ts"
       - "package.json"
       - "package-lock.json"
       - "tailwind.config.js"

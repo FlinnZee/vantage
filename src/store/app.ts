@@ -177,6 +177,10 @@ const RUN_HISTORY = 24;
 // an engine that stays up this long has recovered; later crashes get the full set of restarts again
 const STABLE_MS = 60_000;
 
+// distinct results each running search has returned so far, for its live count
+
+const runFound = new Map<string, { root: string; ids: Set<string> }>();
+
 const controllers = new Map<string, () => void>();
 // Cases that are gone. A pending save, a late run event or an undo could otherwise write one
 // back after its record was deleted, leaving it on disk where no list shows it.
@@ -303,6 +307,7 @@ export const useApp = create<AppState>()((set, get) => {
     switch (ev.event) {
       case "start": {
         const seed = { ...ev.seed, depth: ev.seed.depth ?? 0 };
+        runFound.set(runId, { root: seed.id, ids: new Set() });
         mutateCase(caseId, (d) => {
           let next = applyBatch(d, [seed], []);
           if (run.kind === "investigate") {
@@ -346,10 +351,16 @@ export const useApp = create<AppState>()((set, get) => {
       }
       case "batch": {
         mutateCase(caseId, (d) => applyBatch(d, ev.entities, ev.edges));
-        patchRun(runId, (r) => ({ ...r, found: r.found + ev.entities.length }));
+        // A source that adds details to something already found sends it again, so count distinct
+        // results, not batch entries, and leave out what was searched, as the engine's own total does.
+        const tally = runFound.get(runId) ?? { root: run.entityId ?? "", ids: new Set<string>() };
+        runFound.set(runId, tally);
+        for (const e of ev.entities) if (e.id !== tally.root) tally.ids.add(e.id);
+        patchRun(runId, (r) => ({ ...r, found: tally.ids.size }));
         break;
       }
       case "done": {
+        runFound.delete(runId);
         patchRun(runId, (r) => ({ ...r, status: "done", endedAt: Date.now(), truncated: ev.truncated }));
         mutateCase(caseId, (d) =>
           pushActivity(d, [
@@ -359,6 +370,7 @@ export const useApp = create<AppState>()((set, get) => {
         break;
       }
       case "error": {
+        runFound.delete(runId);
         patchRun(runId, (r) => ({ ...r, status: "failed", endedAt: Date.now(), error: ev.message }));
         mutateCase(caseId, (d) => pushActivity(d, [act("system", ev.message, { state: "error" })]));
         get().toast(ev.message, "bad");
