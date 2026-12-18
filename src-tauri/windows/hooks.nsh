@@ -13,12 +13,25 @@
   ExecShellWait "" "$SYSDIR\taskkill.exe" "/F /IM vantage-backend.exe" SW_HIDE
 !macroend
 
+; The engine's own tor (engine\tor\tor.exe) stops with the engine, but one
+; left behind by a crash would keep tor.exe locked in the same way. Only the
+; copy in this install folder is stopped, matched by its full path: Tor
+; Browser, and any other tor.exe, is left running. taskkill cannot match a
+; path, so PowerShell asks Windows for each tor.exe's path. The path travels
+; in an environment variable so no quoting in it can break the command.
+!macro VANTAGE_STOP_TOR
+  System::Call 'kernel32::SetEnvironmentVariable(t "VANTAGE_TOR_EXE", t "$INSTDIR\engine\tor\tor.exe") i'
+  ExecShellWait "" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" "-NoProfile -NonInteractive -WindowStyle Hidden -Command $\"Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq 'tor.exe' -and $$_.ExecutablePath -eq $$env:VANTAGE_TOR_EXE } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $$_.ProcessId -Timeout 5 -ErrorAction SilentlyContinue }$\"" SW_HIDE
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro VANTAGE_STOP_BACKEND
+  !insertmacro VANTAGE_STOP_TOR
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro VANTAGE_STOP_BACKEND
+  !insertmacro VANTAGE_STOP_TOR
 !macroend
 
 ; Until 2.0 the engine was a single file next to vantage.exe. It now lives,

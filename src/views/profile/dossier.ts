@@ -206,6 +206,8 @@ const IDENTITY: { key: string; title: string; types: EntityType[] }[] = [
   { key: "discord", title: "Discord IDs", types: ["discord"] },
   { key: "orgs", title: "Organisations", types: ["org"] },
   { key: "crypto", title: "Crypto addresses", types: ["crypto", "wallet"] },
+  { key: "keys", title: "Public keys", types: ["pgp_key"] },
+  { key: "repos", title: "Repositories", types: ["repo"] },
 ];
 
 /** How much a lead is worth following, by what it tends to open up. */
@@ -221,6 +223,17 @@ const LEAD_WEIGHT: Partial<Record<EntityType, number>> = {
   person: 2,
   url: 1,
   account: 1,
+  // 2.1 types count only while a source that takes them is on (canPivot checks that)
+  pgp_key: 4,
+  hash: 3,
+  asn: 3,
+  transaction: 3,
+  certificate: 2,
+  repo: 2,
+  post: 1,
+  paste: 1,
+  snapshot: 1,
+  file: 1,
 };
 
 // what was searched always leads its group; after that, proof, then closeness

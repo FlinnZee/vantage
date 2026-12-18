@@ -8,7 +8,7 @@ import { MagnifyingGlass } from "@phosphor-icons/react";
 import type { Confidence, Entity } from "../../engine/types";
 import { useApp } from "../../store/app";
 import { cn } from "../../lib/cn";
-import { CONFIDENCE_META, TYPE_META, isAlarm } from "../../lib/entity";
+import { CONFIDENCE_META, TYPE_META, isAlarm, useLeadTypes } from "../../lib/entity";
 import { truncateMiddle } from "../../lib/format";
 import { Button, Tabs, Tip } from "../../ui/controls";
 import { TypeTile } from "../../ui/entity-bits";
@@ -34,7 +34,9 @@ export default function Profile() {
   const selectedId = useApp((s) => s.selectedId);
   const select = useApp((s) => s.select);
   const setView = useApp((s) => s.setView);
-  const d = useMemo(() => buildDossier(doc), [doc]);
+  // buildDossier asks canPivot which results are leads; that answer changes when /sources loads or a source is toggled
+  const leadTypes = useLeadTypes();
+  const d = useMemo(() => buildDossier(doc), [doc, leadTypes]);
   const [tab, setTabState] = useState<ProfileTab>(lastTab);
   const [ref, width] = useWidth<HTMLDivElement>();
   const scroller = useRef<HTMLDivElement>(null);

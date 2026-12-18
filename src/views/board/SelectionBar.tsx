@@ -1,19 +1,21 @@
 import { memo } from "react";
 import { NodeToolbar, Position } from "@xyflow/react";
 import { motion } from "motion/react";
-import { ArrowSquareOut, Copy, PushPin, PushPinSlash, ShareNetwork, Trash } from "@phosphor-icons/react";
-import { canPivot } from "../../lib/entity";
+import { ArrowSquareOut, Copy, EyeSlash, LineSegment, PushPin, PushPinSlash, ShareNetwork, Tag, Target, Trash } from "@phosphor-icons/react";
+import { useCanPivot } from "../../lib/entity";
 import { useApp } from "../../store/app";
 import { IconButton } from "../../ui/controls";
-import { useBoardUI } from "./boardStore";
-import { copyText, openLink, removeFromCase } from "./actions";
+import { startLinking, useBoardUI } from "./boardStore";
+import { askTag, copyText, hideOnBoard, openLink, removeFromCase } from "./actions";
 
 /** Quick actions that pop up just above the one selected entity. */
 function SelectionBarView({ id }: { id: string }) {
   const e = useApp((s) => s.doc.entities[id]);
   const pinned = useApp((s) => s.doc.pinned.includes(id));
+  const target = useApp((s) => !!s.doc.targets?.includes(id));
   const online = useApp((s) => s.backend.status === "online");
   const visible = useBoardUI((s) => !s.multi && !s.dragging);
+  const canPivot = useCanPivot();
   if (!e) return null;
   const pivot = canPivot(e);
 
@@ -56,6 +58,18 @@ function SelectionBarView({ id }: { id: string }) {
           active={pinned}
           onClick={() => useApp.getState().togglePin(id)}
         />
+        <span className="mx-0.5 h-4 w-px bg-wire" />
+        <IconButton
+          icon={Target}
+          label={target ? "No longer a target" : "Mark as target"}
+          tipSide="top"
+          size={28}
+          active={target}
+          onClick={() => useApp.getState().setTarget([id], !target)}
+        />
+        <IconButton icon={Tag} label="Add a tag" tipSide="top" size={28} onClick={() => void askTag([id])} />
+        <IconButton icon={LineSegment} label="Link to another card" hint="L" tipSide="top" size={28} onClick={() => startLinking(id)} />
+        <IconButton icon={EyeSlash} label="Hide on the board" hint="H" tipSide="top" size={28} onClick={() => hideOnBoard([id])} />
         <span className="mx-0.5 h-4 w-px bg-wire" />
         <IconButton icon={Trash} label="Remove from case" hint="Del" tipSide="top" size={28} className="hover:!text-alarm" onClick={() => void removeFromCase([id])} />
       </motion.div>

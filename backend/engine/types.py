@@ -1,10 +1,11 @@
 """Wire format. Mirrors src/engine/types.ts field for field; change both together."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
-from .ids import edge_id, entity_id
+from .ids import edge_id, entity_id, js_trim
 
 EntityType = Literal[
     "email",
@@ -24,11 +25,24 @@ EntityType = Literal[
     "wallet",
     "discord",
     "image",
+    # 2.1. What each one's value and props hold is written down in CONTRACTS_2_1.md.
+    "certificate",
+    "asn",
+    "hash",
+    "transaction",
+    "post",
+    "paste",
+    "snapshot",
+    "file",
+    "repo",
+    "pgp_key",
 ]
 ENTITY_TYPES: tuple[str, ...] = get_args(EntityType)
 
 # Types a person can type into the search hub ("auto" lets the backend decide).
-SEARCHABLE: tuple[str, ...] = ("email", "username", "name", "phone", "domain", "ip", "crypto", "discord")
+SEARCHABLE: tuple[str, ...] = (
+    "email", "username", "name", "phone", "domain", "ip", "asn", "crypto", "hash", "discord"
+)
 INPUT_KINDS: tuple[str, ...] = ("auto", *SEARCHABLE)
 
 Severity = Literal["info", "low", "medium", "high", "critical"]
@@ -164,3 +178,88 @@ def clean_props(props: dict[str, Any]) -> dict[str, str]:
         if text:
             out[str(key)] = text
     return out
+
+
+# ---------------------------------------------------------------- value shapes
+# How an AS number and a hash are written, shared by the search box and by every
+# source that reports one, so the same network or digest always lands on one node.
+# Mirrors asnValue() and hashAlgorithm() in src/lib/detect.ts.
+
+ASN_MAX = 4_294_967_295  # 32-bit AS numbers (RFC 6793); AS0 is reserved (RFC 7607)
+_ASN = re.compile(r"(?:AS|ASN)[ ]?([0-9]{1,10})", re.IGNORECASE)
+_HEX = re.compile(r"[0-9a-fA-F]{32,64}")
+HASH_LENGTHS: dict[int, str] = {32: "md5", 40: "sha1", 64: "sha256"}
+
+
+def asn_value(raw: str | int, *, bare: bool = False) -> str | None:
+    """The canonical form "AS64500", or None when raw is not an AS number.
+
+    Takes "AS64500", "as64500", "AS 64500", "ASN64500" and the int 64500. A bare
+    string of digits ("64500") only counts when bare=True, i.e. when the caller
+    already knows it holds an AS number (a field called "asn" in an API answer).
+    """
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        number = raw
+    else:
+        text = js_trim(str(raw))
+        m = _ASN.fullmatch(text)
+        if m:
+            digits = m.group(1)
+        elif bare and text.isascii() and text.isdigit() and len(text) <= 10:
+            digits = text
+        else:
+            return None
+        number = int(digits)
+    return f"AS{number}" if 1 <= number <= ASN_MAX else None
+
+
+def hash_algorithm(raw: str) -> str | None:
+    """"md5", "sha1" or "sha256" for a hex digest of that length, else None.
+
+    Only these three are searchable. Other hashes (a favicon's mmh3, a photo's
+    perceptual hash) are still hash entities, with props["algorithm"] saying which.
+    """
+    text = js_trim(raw)
+    if not _HEX.fullmatch(text):
+        return None
+    return HASH_LENGTHS.get(len(text))
+
+
+# What props["algorithm"] of a hash entity holds.
+HASH_ALGORITHMS: tuple[str, ...] = ("md5", "sha1", "sha256", "mmh3", "phash")
+
+
+def digest_of(entity: Entity) -> str | None:
+    """"md5", "sha1" or "sha256" when entity is a hash that file-hash services can look up, else None.
+
+    The value's shape decides, unless a source said otherwise in props["algorithm"] (a
+    perceptual hash is never a SHA-256, whatever its length). Sources that take hashes use
+    it as their check: register(..., ["hash"], ..., when=is_digest).
+    """
+    if entity.type != "hash":
+        return None
+    shape = hash_algorithm(entity.value)
+    stated = entity.props.get("algorithm", "").lower().replace("-", "")
+    if shape and stated and stated != shape:
+        return None
+    return shape
+
+
+def is_digest(entity: Entity) -> bool:
+    return digest_of(entity) is not None
+
+
+# ENS names (ada-quill.eth) are domain entities, but no DNS, RDAP, certificate, website or mail
+# source can say anything about them: .eth is not in the DNS. The registry offers such an entity
+# only to sources registered with takes_ens=True.
+ENS_NAME = re.compile(r"(?:[a-z0-9_-]{1,63}\.){1,8}eth")
+
+
+def ens_name(entity: Entity) -> str | None:
+    """The ENS name a domain entity holds (lowercase), or None for an ordinary domain."""
+    if entity.type != "domain":
+        return None
+    v = entity.value.strip().lower().rstrip(".")
+    return v if len(v) <= 255 and ENS_NAME.fullmatch(v) else None

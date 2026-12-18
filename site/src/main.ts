@@ -60,17 +60,32 @@ function watchSections() {
 
 const slot = $<HTMLElement>("#hero-slot")!;
 const ua = navigator.userAgent;
-const buildsFromSource = /Macintosh|Mac OS X|Linux|X11/.test(ua) && !/Android|iPhone|iPad|CrOS/.test(ua);
-if (buildsFromSource) {
-  // a Windows installer means little here: say how to get it instead, with the guide for this system
-  slot.append("On macOS or Linux, you can ");
+const desktop = !/Android|iPhone|iPad|CrOS/.test(ua);
+const mac = desktop && /Macintosh|Mac OS X/.test(ua);
+const linux = desktop && !mac && /Linux|X11/.test(ua);
+
+function guideLink(text: string, href: string) {
   const a = document.createElement("a");
   a.className = "link";
-  a.href = /Macintosh|Mac OS X/.test(ua) ? INSTALL_MACOS : INSTALL_LINUX;
+  a.href = href;
   a.target = "_blank";
   a.rel = "noopener";
-  a.textContent = "build it from source";
-  slot.append(a, ".");
+  a.textContent = text;
+  return a;
+}
+
+if (mac) {
+  // there is no macOS release yet: say how to get it instead
+  slot.append("On macOS, you can ", guideLink("build it from source", INSTALL_MACOS), ".");
+} else if (linux) {
+  // the installer size is the Windows one: point at the packages instead
+  const guide = guideLink("Install the .deb, .rpm or AppImage", INSTALL_LINUX);
+  const show = () => {
+    const r = getState().release;
+    slot.replaceChildren(r ? `Version ${r.version}, published ${r.published}. ` : "", guide, ".");
+  };
+  show();
+  subscribe(show);
 } else {
   subscribe(() => {
     const r = getState().release;

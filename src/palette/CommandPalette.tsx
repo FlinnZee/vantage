@@ -4,10 +4,15 @@ import { Command, defaultFilter } from "cmdk";
 import {
   ArrowCounterClockwise,
   ArrowsClockwise,
+  BracketsCurly,
   Clock,
   CopySimple,
   DownloadSimple,
+  Eraser,
+  Eye,
   FileHtml,
+  FilePng,
+  FileSvg,
   FolderOpen,
   GearSix,
   GlobeHemisphereWest,
@@ -26,14 +31,17 @@ import { SEARCHABLE, type Entity, type EntityType } from "../engine/types";
 import { useApp, type View } from "../store/app";
 import { cn } from "../lib/cn";
 import { detectKind, validate } from "../lib/detect";
-import { TYPE_META } from "../lib/entity";
+import { TYPE_META, isIdentType } from "../lib/entity";
 import { ago, plural } from "../lib/format";
 import { Kbd } from "../ui/controls";
 import { Portal } from "../ui/overlays";
 import { TypeTile, tileState } from "../ui/entity-bits";
 import { importCaseFile } from "../report/files";
-import { copySummaryMarkdown, exportHtmlReport, printReport, saveCaseFile } from "../report/actions";
+import { copySummaryMarkdown, exportGraphJson, exportGraphPng, exportGraphSvg, exportHtmlReport, printReport, saveCaseFile } from "../report/actions";
 import { openSettings } from "../settings/nav";
+import { openFind } from "../views/board/boardStore";
+import { cleanAnyPhoto } from "../views/board/media/photoActions";
+import { rowScore } from "./match";
 
 const MOD = navigator.platform.toLowerCase().includes("mac") ? "⌘" : "Ctrl";
 
@@ -113,6 +121,7 @@ function Surface() {
   const railOpen = useApp((s) => s.railOpen);
   const inspectorOpen = useApp((s) => s.inspector.open);
   const hasDemo = useApp((s) => s.index.some((m) => m.demo));
+  const hiddenCount = useApp((s) => s.doc.hidden?.length ?? 0);
 
   // the list springs to the height of what it holds instead of leaving an empty box
   useLayoutEffect(() => {
@@ -219,6 +228,72 @@ function Surface() {
         keywords: ["pdf", "paper", "report"],
         icon: <Glyph icon={Printer} />,
         run: () => void printReport(),
+      },
+      {
+        id: "act:png",
+        group: "actions",
+        label: "Export the board as PNG",
+        text: "Export board graph PNG image picture screenshot",
+        keywords: ["save", "graph", "png"],
+        icon: <Glyph icon={FilePng} />,
+        run: () => void exportGraphPng(),
+      },
+      {
+        id: "act:svg",
+        group: "actions",
+        label: "Export the board as SVG",
+        text: "Export board graph SVG drawing vector",
+        keywords: ["save", "graph", "svg"],
+        icon: <Glyph icon={FileSvg} />,
+        run: () => void exportGraphSvg(),
+      },
+      {
+        id: "act:json",
+        group: "actions",
+        label: "Export the board as JSON",
+        text: "Export board graph JSON data nodes edges",
+        keywords: ["save", "graph", "json", "data"],
+        icon: <Glyph icon={BracketsCurly} />,
+        run: () => void exportGraphJson(),
+      },
+      {
+        id: "act:find",
+        group: "actions",
+        label: "Find on the board",
+        text: "Find on the board search filter cards",
+        keywords: ["filter", "type", "highlight"],
+        icon: <Glyph icon={MagnifyingGlass} />,
+        keys: [MOD, "F"],
+        run: () => {
+          s().setView("board");
+          openFind();
+        },
+      },
+      ...(hiddenCount
+        ? [
+            {
+              id: "act:unhide",
+              group: "actions" as const,
+              label: hiddenCount === 1 ? "Show the hidden card" : `Show ${hiddenCount} hidden cards`,
+              text: "Show hidden cards unhide board",
+              keywords: ["unhide", "reveal"],
+              icon: <Glyph icon={Eye} />,
+              run: () => {
+                s().showOnBoard("all");
+                s().setView("board");
+              },
+            },
+          ]
+        : []),
+      {
+        id: "act:clean",
+        group: "actions",
+        label: "Save a photo without its metadata",
+        text: "Remove metadata from a photo strip EXIF GPS clean",
+        keywords: ["exif", "privacy", "gps", "strip", "scrub"],
+        detail: "Nothing is added to the case",
+        icon: <Glyph icon={Eraser} />,
+        run: () => void cleanAnyPhoto(),
       },
       {
         id: "act:copy",
@@ -328,7 +403,7 @@ function Surface() {
       }));
 
     return { goto, actions, cases };
-  }, [view, hasDemo, docDemo, docId, index, railOpen, inspectorOpen]);
+  }, [view, hasDemo, docDemo, docId, index, railOpen, inspectorOpen, hiddenCount]);
 
   const entityItems = useMemo(() => {
     if (!trimmed) return [] as PItem[];
@@ -394,7 +469,7 @@ function Surface() {
 
     const scored = (items: PItem[], limit = 99) =>
       items
-        .map((it) => ({ ...it, score: defaultFilter(it.text, trimmed, it.keywords) }))
+        .map((it) => ({ ...it, score: rowScore(it, trimmed) }))
         .filter((it) => it.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);
@@ -548,7 +623,7 @@ function Surface() {
 }
 
 function entityItem(e: Entity, score: number): PItem {
-  const ident = ["email", "username", "phone", "domain", "url", "ip", "crypto", "wallet", "discord"].includes(e.type);
+  const ident = isIdentType(e.type);
   const sameValue = e.label.trim().toLowerCase() === e.value.trim().toLowerCase();
   return {
     id: `ent:${e.id}`,

@@ -59,6 +59,9 @@ jobs:
       - name: Typecheck and build the frontend
         run: npm run build
 
+      - name: Frontend unit tests
+        run: npm test
+
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -96,9 +99,285 @@ jobs:
       - name: Backend tests
         run: python -m pytest backend/tests -q
 
+  # Asks every keyless source once about a public, non-personal target
+  # (backend/tests/live), to catch a service that changed what it sends.
+  # Services are often slow, down or rate limiting, so the job only fails when
+  # a source crashes on a real answer, never fails the workflow, and nothing
+  # waits for it. It runs when started by hand and on pushes to working
+  # branches; main and tags are left out so a release never depends on it.
+  live:
+    name: Live source checks
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    concurrency:
+      group: build-live-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Ask the live services
+        working-directory: backend
+        run: python -m pytest tests/live -m live -s -q -p no:cacheprovider
+
+  # What the packages carry beside the engine's own code: Tor for the Windows
+  # installer (the Tor Expert Bundle) and the offline IP databases (DB-IP Lite
+  # country and ASN) for every package. They are fetched here once, checked,
+  # and handed to the build jobs through the Actions cache. The cache key
+  # carries the Tor version and the date, so the services are asked at most
+  # once a day (per branch) and a new Tor release is picked up on the next
+  # build. Builds of main and of v* tags, which may publish, always need
+  # today's answer. Any other branch falls back to the newest downloads it
+  # (or main) has cached when the Tor Project or DB-IP is down, so an outage
+  # there does not fail a build that never publishes.
+  bundles:
+    name: Tor and the offline IP database
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: build-bundles-${{ github.ref }}
+      cancel-in-progress: true
+    outputs:
+      key: ${{ steps.settle.outputs.key }}
+      tor: ${{ steps.settle.outputs.tor }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The Tor Browser Developers signing key, which signs the Expert Bundle:
+      # https://support.torproject.org/tbb/how-to-verify-signature/
+      TOR_SIGNING_KEY: EF6E286DDA85EA2A4BA7DE684E2C6E8793298290
+      TOR_DOWNLOADS: https://dist.torproject.org/torbrowser
+      TOR_ARCHIVE: https://archive.torproject.org/tor-package-archive/torbrowser
+      DBIP_DOWNLOADS: https://download.db-ip.com/free
+      PUBLISHES: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The current stable Tor Browser release, whose Expert Bundle carries the
+      # tor that Tor Browser itself ships.
+      - name: Pick the versions
+        id: pick
+        run: |
+          agent="Vantage release build (https://github.com/${GITHUB_REPOSITORY})"
+          echo "CURL_AGENT=${agent}" >> "$GITHUB_ENV"
+          tor=$(curl -fsSL --proto '=https' --retry 3 -A "$agent" \
+            https://aus1.torproject.org/torbrowser/update_3/release/downloads.json | jq -r .version) || tor=''
+          if [[ ! "$tor" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            if [[ "$PUBLISHES" == true ]]; then
+              echo "::error::The Tor Project did not name a stable Tor Browser version (got '${tor}')."
+              exit 1
+            fi
+            echo "::warning::The Tor Project did not name a stable Tor Browser version (got '${tor}'); this build uses the newest cached downloads."
+            exit 0
+          fi
+          day=$(date -u +%F)
+          echo "Tor Expert Bundle ${tor}, offline IP database as of ${day}"
+          echo "tor=${tor}" >> "$GITHUB_OUTPUT"
+          echo "key=bundles-tor-${tor}-dbip-${day}" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse today's downloads
+        id: cached
+        if: steps.pick.outputs.tor != ''
+        uses: actions/cache/restore@v5
+        with:
+          path: .bundles
+          key: ${{ steps.pick.outputs.key }}
+          enableCrossOsArchive: true
+
+      # Only a bundle with a good signature from the Tor Browser Developers key
+      # is used. The key comes from the Tor Project's own web key directory,
+      # or from keys.openpgp.org when that does not answer; either way the
+      # signature must check out against the primary key pinned above.
+      - name: Download and verify the Tor Expert Bundle
+        id: tor
+        if: steps.pick.outputs.tor != '' && steps.cached.outputs.cache-hit != 'true'
+        continue-on-error: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          TOR_VERSION: ${{ steps.pick.outputs.tor }}
+        run: |
+          mkdir -p .bundles
+          file="tor-expert-bundle-windows-x86_64-${TOR_VERSION}.tar.gz"
+          fetched=
+          for base in "${TOR_DOWNLOADS}" "${TOR_ARCHIVE}"; do
+            if curl -fsSL --proto '=https' --retry 3 -A "$CURL_AGENT" -o ".bundles/${file}" "${base}/${TOR_VERSION}/${file}" &&
+               curl -fsSL --proto '=https' --retry 3 -A "$CURL_AGENT" -o ".bundles/${file}.asc" "${base}/${TOR_VERSION}/${file}.asc"; then
+              fetched="${base}"
+              break
+            fi
+          done
+          if [[ -z "$fetched" ]]; then
+            echo "::error::${file} could not be downloaded from the Tor Project."
+            exit 1
+          fi
+          echo "Downloaded ${file} from ${fetched}"
+
+          export GNUPGHOME="${RUNNER_TEMP}/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --auto-key-locate nodefault,wkd --locate-keys torbrowser@torproject.org ||
+            gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys "$TOR_SIGNING_KEY"
+          status=$(gpg --batch --status-fd 1 --verify ".bundles/${file}.asc" ".bundles/${file}" 2>/dev/null || true)
+          echo "$status"
+          if ! grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" ||
+             ! grep -Eq "^\[GNUPG:\] VALIDSIG ([^ ]+ ){9}${TOR_SIGNING_KEY}\$" <<<"$status"; then
+            echo "::error::${file} is not signed by the Tor Browser Developers key ${TOR_SIGNING_KEY}."
+            exit 1
+          fi
+          echo "${file} carries a good signature from ${TOR_SIGNING_KEY}."
+
+      # DB-IP publishes each month's edition at the start of the month; until
+      # it is out, the previous month's is the current one. DB-IP publishes no
+      # checksums, so the files are checked by what they are: a gzip stream
+      # that decompresses cleanly into a database of the right kind (below).
+      - name: Download the offline IP database
+        id: dbip
+        if: steps.pick.outputs.tor != '' && steps.cached.outputs.cache-hit != 'true' && steps.tor.outcome == 'success'
+        continue-on-error: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          mkdir -p .bundles
+          this=$(date -u +%Y-%m)
+          last=$(date -u -d "$(date -u +%Y-%m-01) -1 day" +%Y-%m)
+          for kind in country asn; do
+            got=
+            for month in "$this" "$last"; do
+              url="${DBIP_DOWNLOADS}/dbip-${kind}-lite-${month}.mmdb.gz"
+              code=$(curl -sSL --proto '=https' --retry 3 -A "$CURL_AGENT" -o "${RUNNER_TEMP}/dbip.gz" -w '%{http_code}' "$url")
+              if [[ "$code" == 200 ]]; then
+                got="$month"
+                break
+              fi
+              if [[ "$code" != 404 ]]; then
+                echo "::error::DB-IP answered HTTP ${code} for ${url}."
+                exit 1
+              fi
+            done
+            if [[ -z "$got" ]]; then
+              echo "::error::DB-IP has no ${kind} database for ${this} or ${last}."
+              exit 1
+            fi
+            gzip -t "${RUNNER_TEMP}/dbip.gz"
+            gzip -dc "${RUNNER_TEMP}/dbip.gz" > ".bundles/dbip-${kind}-lite.mmdb"
+            echo "DB-IP ${kind} Lite, edition ${got}"
+          done
+
+      # Only reached off main and tags (there a failed download stops the job).
+      # Whatever half was downloaded goes, so the cached set is used whole.
+      - name: Clear a partial download
+        if: steps.pick.outputs.tor == '' || steps.tor.outcome == 'failure' || steps.dbip.outcome == 'failure'
+        run: rm -rf .bundles
+
+      - name: Fall back to the newest cached downloads
+        id: fallback
+        if: steps.pick.outputs.tor == '' || steps.tor.outcome == 'failure' || steps.dbip.outcome == 'failure'
+        uses: actions/cache/restore@v5
+        with:
+          path: .bundles
+          key: bundles-tor-none
+          restore-keys: bundles-tor-
+          enableCrossOsArchive: true
+
+      # The build jobs restore exactly this key, and need the Tor version for
+      # the bundle's file name.
+      - name: Settle on the downloads to use
+        id: settle
+        env:
+          FELL_BACK: ${{ steps.fallback.conclusion == 'success' }}
+          CACHED_KEY: ${{ steps.fallback.outputs.cache-matched-key }}
+          FRESH_KEY: ${{ steps.pick.outputs.key }}
+          FRESH_TOR: ${{ steps.pick.outputs.tor }}
+        run: |
+          if [[ "$FELL_BACK" != true ]]; then
+            printf 'key=%s\ntor=%s\nfresh=true\n' "$FRESH_KEY" "$FRESH_TOR" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$CACHED_KEY" ]]; then
+            echo "::error::Tor or the offline IP database could not be downloaded, and no earlier download is cached to fall back to."
+            exit 1
+          fi
+          shopt -s nullglob
+          bundles=(.bundles/tor-expert-bundle-windows-x86_64-*.tar.gz)
+          if (( ${#bundles[@]} != 1 )); then
+            echo "::error::The cached downloads ${CACHED_KEY} do not hold exactly one Tor Expert Bundle."
+            exit 1
+          fi
+          tor=${bundles[0]##*/tor-expert-bundle-windows-x86_64-}
+          tor=${tor%.tar.gz}
+          echo "::warning::A download failed, so this build uses the cached ${CACHED_KEY} (Tor Expert Bundle ${tor}). Builds of main and of tags never do."
+          printf 'key=%s\ntor=%s\nfresh=false\n' "$CACHED_KEY" "$tor" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      # The same checks the engine makes before it uses a database, plus a
+      # floor on its size and age, so a truncated or stale file never ships.
+      # The Expert Bundle must hold tor.exe and Tor's GeoIP files.
+      - name: Check what was downloaded
+        run: |
+          sha256sum .bundles/*
+          python - <<'EOF'
+          import datetime as dt
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "backend")
+          from engine import geo_offline
+
+          dbs = geo_offline.GeoDatabases(folders=[Path(".bundles")])
+          status = dbs.status()
+          print(status)
+          if not status["package"]:
+              sys.exit("maxminddb is not installed; it belongs in backend/requirements.txt")
+          today = dt.datetime.now(dt.timezone.utc).date()
+          for kind in ("country", "asn"):
+              if not status[kind]["in_use"]:
+                  sys.exit(f"The {kind} database was refused: {status[kind]['problem']}")
+              db = dbs.database(kind)
+              nodes = db.reader.metadata().node_count
+              age = (today - dt.date.fromisoformat(db.built_date)).days
+              print(f"{kind}: {db.database_type}, built {db.built_date}, {nodes} nodes")
+              if nodes < 100_000:
+                  sys.exit(f"The {kind} database is too small to be a full edition ({nodes} nodes).")
+              if age > 75:
+                  sys.exit(f"The {kind} database was built {age} days ago; a newer edition should exist.")
+          EOF
+          listing=$(tar -tzf .bundles/tor-expert-bundle-windows-x86_64-*.tar.gz)
+          for want in tor/tor.exe data/geoip data/geoip6; do
+            if ! grep -Eq "^(\./)?${want}\$" <<<"$listing"; then
+              echo "::error::The Tor Expert Bundle has no ${want}."
+              exit 1
+            fi
+          done
+          echo "The Tor Expert Bundle holds tor.exe and its GeoIP files."
+
+      - name: Keep the downloads for the build jobs
+        if: steps.settle.outputs.fresh == 'true' && steps.cached.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: .bundles
+          key: ${{ steps.pick.outputs.key }}
+          enableCrossOsArchive: true
+
   windows:
     name: Windows installer
-    needs: checks
+    needs: [checks, bundles]
     runs-on: windows-latest
     timeout-minutes: 90
     concurrency:
@@ -139,8 +418,95 @@ jobs:
       - name: Install backend dependencies
         run: python -m pip install -r backend/requirements.txt pyinstaller==6.22.3
 
+      - name: Fetch Tor and the offline IP database
+        uses: actions/cache/restore@v5
+        with:
+          path: .bundles
+          key: ${{ needs.bundles.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      # The engine's data folder is frozen into it, so the databases go in
+      # first. They are never committed (see .gitignore).
+      - name: Add the offline IP database to the engine
+        run: cp .bundles/dbip-country-lite.mmdb .bundles/dbip-asn-lite.mmdb backend/engine/data/
+
       - name: Freeze the backend
         run: python backend/build_sidecar.py
+
+      # The engine looks for Tor in its own tor folder (backend/engine/tor.py),
+      # which ships inside the engine resource, and the shell names it to the
+      # engine as VANTAGE_TOR. Only tor.exe, any libraries beside it and Tor's
+      # GeoIP files are needed; the pluggable transports are not used. This
+      # comes after the freeze, which empties backend/dist.
+      #
+      # THIRD_PARTY_NOTICES.txt covers Tor, the libraries it can be built
+      # with (Libevent, OpenSSL, zlib, liblzma, Zstandard) and the GPL that a
+      # tor built with --enable-gpl falls under. The step checks what this
+      # tor reports against it; anything new needs scripts/notices.py first.
+      - name: Add Tor to the engine
+        env:
+          TOR_VERSION: ${{ needs.bundles.outputs.tor }}
+        run: |
+          unpacked=.bundles/unpacked
+          mkdir -p "$unpacked"
+          tar -xzf ".bundles/tor-expert-bundle-windows-x86_64-${TOR_VERSION}.tar.gz" -C "$unpacked"
+          target=backend/dist/vantage-backend/tor
+          mkdir -p "$target"
+          cp "$unpacked/tor/tor.exe" "$unpacked/data/geoip" "$unpacked/data/geoip6" "$target/"
+          find "$unpacked/tor" -maxdepth 1 -iname '*.dll' -exec cp {} "$target/" \;
+          ls -l "$target"
+          head -n 20 "$target/geoip" | grep -iE 'vendor|license' || true
+
+          "$target/tor.exe" --version | tee "${RUNNER_TEMP}/tor-version.txt"
+          "$target/tor.exe" --library-versions | tee "${RUNNER_TEMP}/tor-libraries.txt"
+          if ! grep -Eq '^Tor version [0-9]+\.' "${RUNNER_TEMP}/tor-version.txt"; then
+            echo "::error::The bundled tor.exe did not report its version."
+            exit 1
+          fi
+          declare -A covered=([Libevent]="Libevent (in tor)" [OpenSSL]="OpenSSL (in tor)" [Zlib]="zlib (in tor)"
+            [Liblzma]="XZ Utils liblzma (in tor" [Libzstd]="Zstandard (in tor")
+          while read -r lib compiled _; do
+            [[ -z "$lib" || "$compiled" == N/A || "$lib" == Library || "$lib" == Tor ]] && continue
+            notice=${covered[$lib]:-}
+            if [[ -z "$notice" ]]; then
+              echo "::warning::This tor reports ${lib} ${compiled}; check that THIRD_PARTY_NOTICES.txt covers it."
+            elif ! grep -qF "$notice" THIRD_PARTY_NOTICES.txt; then
+              echo "::error::This tor is built with ${lib}, which THIRD_PARTY_NOTICES.txt does not cover."
+              exit 1
+            fi
+          done < <(tr -d '\r' < "${RUNNER_TEMP}/tor-libraries.txt")
+          if grep -qi "General Public License" "${RUNNER_TEMP}/tor-version.txt" &&
+             ! grep -q "Version 3, 29 June 2007" THIRD_PARTY_NOTICES.txt; then
+            echo "::error::This tor is covered by the GPL, and THIRD_PARTY_NOTICES.txt lacks its text."
+            exit 1
+          fi
+
+          # The GPL asks for a way to the source of exactly this tor. The
+          # notices the installer ships end with it (the file goes into the
+          # installer when tauri builds it, below).
+          version=$(tr -d '\r' < "${RUNNER_TEMP}/tor-version.txt" | sed -n 's/^Tor version \([0-9][0-9.]*[0-9]\).*/\1/p' | head -n 1)
+          if [[ -z "$version" ]]; then
+            echo "::error::Could not read tor's version from its --version output."
+            exit 1
+          fi
+          {
+            echo
+            printf '=%.0s' {1..78}; echo
+            echo "Tor in this installer"
+            printf '=%.0s' {1..78}; echo
+            echo
+            printf '%s\n' "engine\\tor\\tor.exe is tor ${version}, from the Tor Expert Bundle of Tor Browser"
+            echo "${TOR_VERSION}, unchanged. Its complete source code:"
+            echo
+            echo "  https://dist.torproject.org/tor-${version}.tar.gz"
+            echo "  https://archive.torproject.org/tor-package-archive/tor-${version}.tar.gz"
+            echo "  https://gitlab.torproject.org/tpo/core/tor/-/tree/tor-${version}"
+            echo
+            echo "Tor Browser ${TOR_VERSION}'s build recipes, which say how the Expert Bundle is built:"
+            echo "  https://gitlab.torproject.org/tpo/applications/tor-browser-build/-/tags?search=tbb-${TOR_VERSION}"
+          } >> THIRD_PARTY_NOTICES.txt
+          tail -n 14 THIRD_PARTY_NOTICES.txt
 
       # A frozen build that is missing a hidden import or a data file still
       # builds fine and only fails when it runs, so start it the way the app
@@ -205,6 +571,21 @@ jobs:
             }
             Write-Host "An offline lookup ran end to end."
 
+            # The bundled databases and Tor must be found where the engine looks for them.
+            $data = Invoke-Backend "/data" $auth
+            if ($data.StatusCode -ne 200) { throw "/data answered HTTP $($data.StatusCode); the engine does not serve its bundled data lists." }
+            $lists = ($data.Content | ConvertFrom-Json).lists
+            foreach ($id in @("ip_country", "ip_asn")) {
+              $list = $lists | Where-Object { $_.id -eq $id }
+              if ($list.in_use -ne "bundled") { throw "The offline IP database $id is not in use: $($list | ConvertTo-Json -Compress)" }
+              Write-Host "$id is in use: $($list.version)"
+            }
+            $tor = Invoke-Backend "/tor" $auth
+            if ($tor.StatusCode -ne 200) { throw "/tor answered HTTP $($tor.StatusCode); the engine does not offer Tor." }
+            $torInfo = $tor.Content | ConvertFrom-Json
+            if ($torInfo.available -ne $true -or $torInfo.state -ne "off") { throw "The engine did not find the bundled Tor: $($tor.Content)" }
+            Write-Host "The engine found the bundled Tor."
+
             $proc.StandardInput.Close()
             if ($proc.WaitForExit(20000)) {
               Write-Host "The backend exited once its stdin closed."
@@ -244,7 +625,9 @@ jobs:
           if (-not $dir) { throw "The installer finished but Vantage is not in the per-user programs folder." }
           Write-Host "Installed in $dir"
           $engine = Join-Path $dir "engine\vantage-backend.exe"
-          foreach ($file in @($engine, (Join-Path $dir "THIRD_PARTY_NOTICES.txt"), (Join-Path $dir "LICENSE.txt"))) {
+          $bundled = @((Join-Path $dir "engine\tor\tor.exe"), (Join-Path $dir "engine\tor\geoip"),
+            (Join-Path $dir "engine\_internal\engine\data\dbip-country-lite.mmdb"), (Join-Path $dir "engine\_internal\engine\data\dbip-asn-lite.mmdb"))
+          foreach ($file in @($engine, (Join-Path $dir "THIRD_PARTY_NOTICES.txt"), (Join-Path $dir "LICENSE.txt")) + $bundled) {
             if (-not (Test-Path $file)) { throw "The install is missing $file." }
           }
           $app = Get-ChildItem $dir -Filter *.exe | Where-Object { $_.Name -notmatch '^uninstall' } | Select-Object -First 1
@@ -325,12 +708,37 @@ jobs:
           }
           Write-Host "The engine stopped with the app."
 
-          $uninstaller = Get-ChildItem $dir -Filter "uninstall*.exe" | Select-Object -First 1
-          if ($uninstaller) {
-            Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait
+          # A tor.exe left running from the install folder must not stop the
+          # uninstaller (src-tauri/windows/hooks.nsh stops it by its path), and
+          # a tor.exe anywhere else, such as Tor Browser's, must keep running.
+          $torDir = Join-Path $dir "engine\tor"
+          $elsewhere = Join-Path $env:RUNNER_TEMP "tor-elsewhere"
+          New-Item -ItemType Directory -Force -Path $elsewhere | Out-Null
+          Copy-Item -Path (Join-Path $torDir "*") -Destination $elsewhere
+          function Start-Tor([string]$exe, [string]$name) {
+            $torData = Join-Path $env:RUNNER_TEMP "tor-data-$name"
+            New-Item -ItemType Directory -Force -Path $torData | Out-Null
+            Start-Process -FilePath $exe -WindowStyle Hidden -PassThru `
+              -ArgumentList @("--ignore-missing-torrc", "--DisableNetwork", "1", "--SocksPort", "0", "--DataDirectory", $torData)
+          }
+          $stray = Start-Tor (Join-Path $torDir "tor.exe") "stray"
+          $other = Start-Tor (Join-Path $elsewhere "tor.exe") "other"
+          try {
             Start-Sleep -Seconds 3
+            if ($stray.HasExited -or $other.HasExited) { throw "A test copy of tor.exe did not keep running." }
+
+            $uninstaller = Get-ChildItem $dir -Filter "uninstall*.exe" | Select-Object -First 1
+            if (-not $uninstaller) { throw "No uninstaller in $dir." }
+            Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Test-Path $engine) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
             if (Test-Path $engine) { throw "Uninstalling left the engine behind in $dir." }
-            Write-Host "Uninstalled cleanly."
+            if (-not $stray.WaitForExit(5000)) { throw "The uninstaller left the install folder's tor.exe running." }
+            if (Test-Path (Join-Path $torDir "tor.exe")) { throw "Uninstalling left tor.exe behind in $torDir." }
+            if ($other.HasExited) { throw "The uninstaller stopped a tor.exe outside the install folder." }
+            Write-Host "Uninstalled cleanly. The install folder's tor was stopped and another tor.exe kept running."
+          } finally {
+            foreach ($p in @($stray, $other)) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
           }
 
       # The release job needs these files. They travel through the Actions
@@ -341,7 +749,7 @@ jobs:
         if: >-
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
           (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
@@ -349,12 +757,373 @@ jobs:
           key: installers-${{ github.run_id }}
           enableCrossOsArchive: true
 
+  # The Linux packages: a .deb, an .rpm and an AppImage, built on the oldest
+  # Ubuntu the runners offer so the frozen engine and the app run on any
+  # distribution with glibc 2.35 or newer. They carry no Tor of their own: the
+  # engine uses the distribution's tor when one is installed. Like the
+  # Windows installer, the .deb is installed, started, closed and removed, the
+  # .rpm installed, upgraded and removed, and the AppImage started and closed,
+  # before anything is published.
+  linux:
+    name: Linux packages
+    needs: [checks, bundles]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    concurrency:
+      group: build-linux-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      # The build tools INSTALL.md lists, plus a virtual display,
+      # python3-xlib and rpm for the install tests.
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev xvfb python3-xlib rpm
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt pyinstaller==6.22.3
+
+      - name: Fetch the offline IP database
+        uses: actions/cache/restore@v5
+        with:
+          path: .bundles
+          key: ${{ needs.bundles.outputs.key }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Add the offline IP database to the engine
+        run: cp .bundles/dbip-country-lite.mmdb .bundles/dbip-asn-lite.mmdb backend/engine/data/
+
+      - name: Freeze the backend
+        run: python backend/build_sidecar.py
+
+      # On Linux the frozen engine also carries the shared libraries its
+      # Python is linked against, taken from this system. Their copyright
+      # files go into the THIRD_PARTY_NOTICES.txt these packages ship. GNU
+      # Readline (GPL-3.0) must not be among them: the engine never reads a
+      # terminal, so backend/build_sidecar.py has to leave the readline
+      # module out, and this step stops the build when it is there.
+      - name: Add the licences of the engine's system libraries
+        run: |
+          shopt -s nullglob
+          libraries=(backend/dist/vantage-backend/_internal/lib*.so*)
+          rule() { printf "%${2}s\n" '' | tr ' ' "$1"; }
+          {
+            echo
+            rule '=' 78
+            echo "Linux packages: system libraries inside the lookup engine"
+            rule '=' 78
+            echo
+            echo "The lookup engine in the Linux packages carries these shared libraries from the"
+            echo "system it is built on ($(lsb_release -ds)). Their copyright files follow as that"
+            echo "system ships them. libpython is covered by the CPython licence above."
+            echo
+          } >> THIRD_PARTY_NOTICES.txt
+          declare -A names=()
+          order=()
+          for library in "${libraries[@]}"; do
+            name=${library##*/}
+            case "$name" in
+              libpython*) continue ;;
+              libreadline*)
+                echo "::error::The engine carries GNU Readline (GPL-3.0). Add \"readline\" to EXCLUDE in backend/build_sidecar.py."
+                exit 1
+                ;;
+            esac
+            source=$(/sbin/ldconfig -p | awk -v n="$name" '$1 == n && /x86-64/ { print $NF; exit }')
+            package=''
+            if [[ -n "$source" ]]; then
+              real=$(readlink -f "$source")
+              package=$(dpkg -S "x86_64-linux-gnu/${real##*/}" 2>/dev/null |
+                awk -F': ' -v want="/${real##*/}" '{ n = length($2) - length(want) + 1 } n > 0 && substr($2, n) == want { sub(/:.*/, "", $1); print $1; exit }' || true)
+            fi
+            if [[ -z "$package" || ! -f "/usr/share/doc/${package}/copyright" ]]; then
+              echo "::error::Cannot tell which package ${name} comes from, so its licence cannot be added."
+              exit 1
+            fi
+            echo "${name}: ${package}"
+            [[ -z "${names[$package]:-}" ]] && order+=("$package")
+            names[$package]="${names[$package]:+${names[$package]}, }${name}"
+          done
+          for package in "${order[@]}"; do
+            {
+              rule '-' 78
+              echo "Applies to: ${names[$package]} (Ubuntu package ${package} $(dpkg-query -W -f '${Version}' "$package"))"
+              rule '-' 78
+              echo
+              cat "/usr/share/doc/${package}/copyright"
+              echo
+            } >> THIRD_PARTY_NOTICES.txt
+          done
+
+      # The same checks as on Windows (see there), in bash.
+      - name: Smoke-test the frozen backend
+        run: |
+          port=18765
+          base="http://127.0.0.1:${port}"
+          token=$(openssl rand -hex 32)
+          data="${RUNNER_TEMP}/vantage-smoke"
+          answer="${RUNNER_TEMP}/answer"
+          mkdir -p "$data"
+          mkfifo "${RUNNER_TEMP}/engine-stdin"
+          call() {
+            curl -s -m 30 -o "$answer" -w '%{http_code}' -H "X-Vantage-Token: ${token}" "$@" || true
+          }
+
+          started=$SECONDS
+          backend/dist/vantage-backend/vantage-backend --port "$port" --token "$token" \
+            --parent-pid "$$" --data-dir "$data" < "${RUNNER_TEMP}/engine-stdin" &
+          engine=$!
+          # Like the app, hold the engine's stdin open: it exits when its stdin closes.
+          exec 3> "${RUNNER_TEMP}/engine-stdin"
+          trap 'kill "$engine" 2>/dev/null || true' EXIT
+
+          until [[ $(call "${base}/health") == 200 ]]; do
+            if ! kill -0 "$engine" 2>/dev/null; then
+              echo "::error::The backend exited during startup."
+              exit 1
+            fi
+            if (( SECONDS - started > 90 )); then
+              echo "::error::The backend did not answer within 90 seconds."
+              exit 1
+            fi
+            sleep 0.1
+          done
+          jq -e '.ok == true' "$answer" > /dev/null
+          echo "Backend $(jq -r .version "$answer") is up with $(jq -r .transforms "$answer") transforms after $(( SECONDS - started )) s."
+
+          [[ $(call "${base}/sources") == 200 ]] || { echo "::error::/sources did not answer."; exit 1; }
+          anonymous=$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "${base}/sources" || true)
+          if [[ "$anonymous" != 401 && "$anonymous" != 403 ]]; then
+            echo "::error::/sources without the token answered HTTP ${anonymous}; it must be refused."
+            exit 1
+          fi
+
+          code=$(call -X PUT -H 'Content-Type: application/json' -d '{"timeout": 12}' "${base}/settings")
+          if [[ "$code" != 200 || ! -f "${data}/settings.json" ]]; then
+            echo "::error::Saving settings answered HTTP ${code}: $(cat "$answer")"
+            exit 1
+          fi
+
+          # The phone source runs offline on bundled data, so this checks the data files made it in.
+          code=$(call -X POST -H 'Content-Type: application/json' \
+            -d '{"value": "+94 77 123 4567", "kind": "phone", "depth": 1}' "${base}/investigate")
+          if [[ "$code" != 200 ]] || ! grep -q '"event":"done"' "$answer" || ! grep -q 'Sri Lanka' "$answer"; then
+            echo "::error::An offline lookup did not complete (HTTP ${code}): $(head -c 2000 "$answer")"
+            exit 1
+          fi
+          echo "An offline lookup ran end to end."
+
+          # The offline IP databases must be found where the engine looks for them.
+          code=$(call "${base}/data")
+          if [[ "$code" != 200 ]]; then
+            echo "::error::/data answered HTTP ${code}; the engine does not serve its bundled data lists."
+            exit 1
+          fi
+          for id in ip_country ip_asn; do
+            if ! jq -e --arg id "$id" '.lists[] | select(.id == $id) | .in_use == "bundled"' "$answer" > /dev/null; then
+              echo "::error::The offline IP database ${id} is not in use: $(jq -c --arg id "$id" '.lists[] | select(.id == $id)' "$answer")"
+              exit 1
+            fi
+            echo "${id} is in use: $(jq -r --arg id "$id" '.lists[] | select(.id == $id) | .version' "$answer")"
+          done
+
+          exec 3>&-
+          for _ in $(seq 1 200); do
+            kill -0 "$engine" 2>/dev/null || break
+            sleep 0.1
+          done
+          if kill -0 "$engine" 2>/dev/null; then
+            echo "::warning::The backend kept running after its stdin closed; only the parent watch will stop it."
+          else
+            echo "The backend exited once its stdin closed."
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build the packages
+        run: npx tauri build --bundles deb,rpm,appimage
+
+      - name: Package sizes
+        run: |
+          ls -l src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/rpm/*.rpm \
+            src-tauri/target/release/bundle/appimage/*.AppImage
+
+      # Install the .deb the way a user would, start it, check that it brings
+      # up the engine from the installed folder, close it and remove it; then
+      # the same for the AppImage. The test reads the engine's port from its
+      # command line and its token from its environment, where the app puts it.
+      - name: Install, launch and remove
+        run: |
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          # A virtual display, without a window manager: the window is closed the
+          # way a window manager's close button does it, with WM_DELETE_WINDOW.
+          Xvfb :99 -screen 0 1440x900x24 -nolisten tcp > "${RUNNER_TEMP}/xvfb.log" 2>&1 &
+          export DISPLAY=:99
+          close_window() {
+            /usr/bin/python3 - <<'PY'
+          import sys
+          from Xlib import X, display, protocol
+
+          d = display.Display()
+
+          def windows(w):
+              try:
+                  if w.get_wm_name() == "Vantage":
+                      yield w
+              except Exception:
+                  pass
+              try:
+                  for child in w.query_tree().children:
+                      yield from windows(child)
+              except Exception:
+                  pass
+
+          found = list(windows(d.screen().root))
+          if not found:
+              sys.exit("Vantage has no window to close.")
+          protocols, delete = d.intern_atom("WM_PROTOCOLS"), d.intern_atom("WM_DELETE_WINDOW")
+          event = protocol.event.ClientMessage(window=found[0], client_type=protocols, data=(32, [delete, X.CurrentTime, 0, 0, 0]))
+          found[0].send_event(event, event_mask=X.NoEventMask)
+          d.flush()
+          PY
+          }
+
+          # Starts Vantage with the given command, waits for its engine, checks that
+          # the engine answers with the port and token the app gave it and serves the
+          # bundled data, then closes the window and checks that both stop.
+          launch() {
+            local label=$1
+            shift
+            local log="${RUNNER_TEMP}/${label}.log" pattern="/usr/lib/Vantage/engine/vantage-backend --port "
+            "$@" > "$log" 2>&1 &
+            local app=$! started=$SECONDS engine=''
+            until engine=$(pgrep -f "$pattern" | head -n 1); [[ -n "$engine" ]]; do
+              kill -0 "$app" 2>/dev/null || { cat "$log"; fail "The ${label} exited during startup."; }
+              (( SECONDS - started < 60 )) || { cat "$log"; fail "The ${label} did not start its engine within 60 seconds."; }
+              sleep 0.2
+            done
+            echo "The engine was running $(( SECONDS - started )) s after the ${label} started: $(readlink "/proc/${engine}/exe")"
+
+            local args vars port='' token=''
+            mapfile -d '' args < "/proc/${engine}/cmdline"
+            for i in "${!args[@]}"; do
+              [[ "${args[$i]}" == --port ]] && port=${args[$((i + 1))]}
+            done
+            # The token is in the engine's environment, which only its own user can read.
+            mapfile -d '' vars < "/proc/${engine}/environ"
+            for var in "${vars[@]}"; do
+              [[ "$var" == VANTAGE_TOKEN=* ]] && token=${var#VANTAGE_TOKEN=}
+            done
+            [[ -n "$port" && -n "$token" ]] || fail "The ${label} did not hand its engine a port and a token."
+            local answer="${RUNNER_TEMP}/${label}-answer"
+            until [[ $(curl -s -m 10 -o "$answer" -w '%{http_code}' -H "X-Vantage-Token: ${token}" "http://127.0.0.1:${port}/health" || true) == 200 ]]; do
+              (( SECONDS - started < 90 )) || fail "The ${label}'s engine did not answer within 90 seconds."
+              sleep 0.2
+            done
+            echo "The engine answers: $(cat "$answer")"
+            curl -s -m 10 -o "$answer" -H "X-Vantage-Token: ${token}" "http://127.0.0.1:${port}/data" || true
+            if ! jq -e '[.lists[] | select(.id == "ip_country" or .id == "ip_asn") | .in_use] == ["bundled", "bundled"]' "$answer" > /dev/null 2>&1; then
+              fail "The ${label}'s engine does not use the bundled offline IP database: $(head -c 1000 "$answer")"
+            fi
+
+            sleep 8
+            kill -0 "$app" 2>/dev/null || { cat "$log"; fail "The ${label} closed by itself after starting."; }
+            close_window
+            local asked=$SECONDS
+            while kill -0 "$app" 2>/dev/null; do
+              (( SECONDS - asked < 20 )) || { cat "$log"; fail "The ${label} did not close within 20 seconds of being asked."; }
+              sleep 0.2
+            done
+            echo "The ${label} closed $(( SECONDS - asked )) s after being asked."
+            while kill -0 "$engine" 2>/dev/null; do
+              (( SECONDS - asked < 35 )) || fail "The engine kept running after the ${label} closed."
+              sleep 0.2
+            done
+            echo "The engine stopped with the ${label}."
+          }
+
+          deb=$(ls src-tauri/target/release/bundle/deb/*.deb)
+          sudo apt-get install -y "./${deb}"
+          for file in /usr/bin/vantage /usr/lib/Vantage/engine/vantage-backend /usr/share/applications/Vantage.desktop \
+              /usr/lib/Vantage/LICENSE.txt /usr/lib/Vantage/THIRD_PARTY_NOTICES.txt \
+              /usr/lib/Vantage/engine/_internal/engine/data/dbip-country-lite.mmdb \
+              /usr/lib/Vantage/engine/_internal/engine/data/dbip-asn-lite.mmdb; do
+            [[ -e "$file" ]] || fail "The .deb did not install ${file}."
+          done
+          launch app vantage
+          sudo apt-get remove -y vantage
+          [[ ! -e /usr/lib/Vantage && ! -e /usr/bin/vantage ]] || fail "Removing the .deb left files behind."
+          echo "The .deb installed, ran and was removed cleanly."
+
+          # The .rpm, with rpm itself: installed, upgraded over itself (which must
+          # keep every file) and removed (which must leave nothing behind; that is
+          # src-tauri/linux/rpm-postun.sh). It holds the .deb's files, so it is not
+          # launched again.
+          rpm_file=$(ls src-tauri/target/release/bundle/rpm/*.rpm)
+          sudo rpm -i --nodeps "$rpm_file"
+          [[ -x /usr/lib/Vantage/engine/vantage-backend ]] || fail "The .rpm did not install the engine."
+          sudo rpm -U --replacepkgs --nodeps "$rpm_file"
+          [[ -x /usr/lib/Vantage/engine/vantage-backend ]] || fail "Upgrading the .rpm over itself removed the engine."
+          sudo rpm -e --nodeps vantage
+          [[ ! -e /usr/lib/Vantage && ! -e /usr/bin/vantage ]] ||
+            fail "Removing the .rpm left files behind: $(find /usr/lib/Vantage /usr/bin/vantage 2>/dev/null | head -n 5)"
+          echo "The .rpm installed, upgraded and was removed cleanly."
+
+          # The AppImage is unpacked to a temporary folder instead of mounted, so the
+          # test does not depend on FUSE being available on the runner.
+          appimage=$(ls src-tauri/target/release/bundle/appimage/*.AppImage)
+          chmod +x "$appimage"
+          launch AppImage env APPIMAGE_EXTRACT_AND_RUN=1 "./${appimage}"
+
+      # The release job needs these files; they travel through the Actions
+      # cache like the Windows installers (see there).
+      - name: Keep the packages for the release job
+        if: >-
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          key: linux-packages-${{ github.run_id }}
+
   # Only builds of main or of a v* tag may publish, and one at a time: a build
   # from any other branch, or two builds interleaving, could otherwise ship
   # installers from one commit under a release that points at another.
   release:
     name: Publish release
-    needs: windows
+    needs: [windows, linux]
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
@@ -375,13 +1144,22 @@ jobs:
       # for the release notes, from the same commit as the installers
       - uses: actions/checkout@v5
 
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         with:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
           key: installers-${{ github.run_id }}
           enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          key: linux-packages-${{ github.run_id }}
           fail-on-cache-miss: true
 
       # A version is published once. After that it is left alone, so a later
@@ -454,8 +1232,9 @@ jobs:
 
           # Checksums let people verify what they downloaded (see SECURITY.md).
           # They are listed by bare file name, the way the files are downloaded.
-          (cd src-tauri/target/release/bundle && sha256sum nsis/*.exe msi/*.msi) \
-            | sed -E 's#  (nsis|msi)/#  #' > SHA256SUMS.txt
+          (cd src-tauri/target/release/bundle &&
+            sha256sum nsis/*.exe msi/*.msi deb/*.deb rpm/*.rpm appimage/*.AppImage) \
+            | sed -E 's#  (nsis|msi|deb|rpm|appimage)/#  #' > SHA256SUMS.txt
           cat SHA256SUMS.txt
           {
             cat .github/release-notes.md
@@ -474,10 +1253,14 @@ jobs:
             --target "${GITHUB_SHA}" \
             src-tauri/target/release/bundle/nsis/*.exe \
             src-tauri/target/release/bundle/msi/*.msi \
+            src-tauri/target/release/bundle/deb/*.deb \
+            src-tauri/target/release/bundle/rpm/*.rpm \
+            src-tauri/target/release/bundle/appimage/*.AppImage \
             SHA256SUMS.txt
 
           # The release must be public, tagged v<version> on this commit, carry
-          # both installers and their checksums, and be the latest one.
+          # both Windows installers, the three Linux packages and their
+          # checksums, and be the latest one.
           release=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
           latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
           draft=$(jq -r .draft <<<"$release")
@@ -485,8 +1268,8 @@ jobs:
           assets=$(jq -r '.assets | length' <<<"$release")
           commit=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha)
           echo "release: draft=${draft} target=${target} commit=${commit} assets=${assets} latest=${latest}"
-          if [[ "$draft" != false || "$commit" != "$GITHUB_SHA" || "$assets" != 3 || "$latest" != "$TAG" ]]; then
-            echo "::error::${TAG} did not come out as the latest published release on ${GITHUB_SHA} with both installers and their checksums."
+          if [[ "$draft" != false || "$commit" != "$GITHUB_SHA" || "$assets" != 6 || "$latest" != "$TAG" ]]; then
+            echo "::error::${TAG} did not come out as the latest published release on ${GITHUB_SHA} with every package and their checksums."
             exit 1
           fi
           echo "::notice::Published ${TAG}: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"

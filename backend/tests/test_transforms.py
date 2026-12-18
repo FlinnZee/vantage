@@ -36,7 +36,8 @@ async def test_github_profile():
     assert gh.times[0].label == "GitHub account created" and gh.times[0].at == "2011-01-25T18:44:36Z"
     (person,) = by_type(result.entities, "person")
     assert person.label == "The Octocat"
-    assert by_type(result.entities, "org")[0].value == "github"
+    (org,) = by_type(result.entities, "org")
+    assert org.value == "https://github.com/github" and org.label == "github"  # "@github": the GitHub org's page
     assert by_type(result.entities, "location")[0].confidence == "likely"
     assert by_type(result.entities, "email")[0].value == "octo@example.com"
     assert by_type(result.entities, "domain")[0].value == "github.blog"
@@ -573,3 +574,270 @@ async def test_bitcoin_first_and_latest_times():
 )
 def test_iso_time(value, unit, expected):
     assert iso_time(value, unit) == expected
+
+
+# ---------------------------------------------------------------- 2.1: breach details (XposedOrNot catalogue)
+CATALOGUE = {
+    "status": "success",
+    "exposedBreaches": [
+        {
+            "breachID": "ExampleShop",
+            "breachedDate": "2021-03-04T00:00:00+00:00",
+            "addedDate": "2021-06-01T10:00:00+00:00",
+            "domain": "exampleshop.example",
+            "exposedData": ["Email addresses", "Names", "Passwords", "Phone numbers"],
+            "exposedRecords": 120000,
+            "exposureDescription": "A fictional shop lost its customer table.",
+            "passwordRisk": "plaintext",
+            "sensitive": False,
+            "verified": True,
+        },
+        {"breachID": "Adobe", "breachedDate": "2013-10-04T00:00:00+00:00", "exposedData": ["Email addresses", "Password hints"], "passwordRisk": "hardtocrack", "verified": True},
+    ],
+}
+
+
+@pytest.fixture
+def catalogue_cache():
+    email.BREACH_CATALOGUE.clear()
+    yield email.BREACH_CATALOGUE
+    email.BREACH_CATALOGUE.clear()
+
+
+async def test_breach_details_from_the_catalogue(catalogue_cache):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/v1/breaches":
+            return json_response(CATALOGUE)
+        return json_response(ANALYTICS)
+
+    async with make_ctx(handler) as ctx:
+        result = await email.xposedornot(ent("email", "a@example.com"), ctx)
+        again = await email.xposedornot(ent("email", "b@example.com"), ctx)
+    shop, forum = by_type(result.entities, "breach")
+    assert shop.props["breached"] == "2021-03-04" and shop.props["added"] == "2021-06-01"
+    assert shop.props["passwords"] == "stored in plain text" and shop.props["about"].startswith("A fictional shop")
+    assert shop.props["exposed"] == "email addresses, names, passwords"  # the address's own answer is kept
+    assert shop.props["verified"] == "Yes"
+    assert [(t.label, t.at) for t in shop.times] == [("ExampleShop breach", "2021-03-04")]
+    assert shop.findings[0].value == "ExampleShop (2021)" and shop.findings[0].severity == "high"
+    assert forum.times[0].at == "2016" and result.note is None  # not in the catalogue: the year stays
+    assert "plaintext" not in str([e.to_dict() for e in result.entities])
+    # one catalogue download serves every lookup
+    assert calls.count("/v1/breaches") == 1 and by_type(again.entities, "breach")
+
+
+async def test_catalogue_fills_in_the_plain_check(catalogue_cache):
+    handler = routes(
+        {
+            "api.xposedornot.com/v1/breach-analytics": httpx.Response(502),
+            "api.xposedornot.com/v1/breaches": json_response(CATALOGUE),
+            "api.xposedornot.com/v1/check-email/a@example.com": json_response({"breaches": [["Adobe"]]}),
+        }
+    )
+    async with make_ctx(handler) as ctx:
+        result = await email.xposedornot(ent("email", "a@example.com"), ctx)
+    (adobe,) = by_type(result.entities, "breach")
+    assert adobe.props["exposed"] == "email addresses, password hints" and adobe.props["breached"] == "2013-10-04"
+    assert adobe.props["passwords"] == "strongly hashed, hard to crack"
+    assert adobe.findings[0].severity == "high"  # password hints count as password data
+
+
+async def test_catalogue_failure_is_a_note_and_rests(catalogue_cache):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/v1/breaches":
+            return httpx.Response(503)
+        return json_response(ANALYTICS)
+
+    async with make_ctx(handler) as ctx:
+        first = await email.xposedornot(ent("email", "a@example.com"), ctx)
+        second = await email.xposedornot(ent("email", "b@example.com"), ctx)
+    assert len(by_type(first.entities, "breach")) == 2 and "catalogue" in first.note
+    assert second.note and calls.count("/v1/breaches") == 1
+    assert email.parse_catalogue({"breaches": [["Adobe"]]}) is None
+
+
+async def test_no_breaches_means_no_catalogue_download(catalogue_cache):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return json_response({"Error": "Not found"}, 404)
+
+    async with make_ctx(handler) as ctx:
+        assert (await email.xposedornot(ent("email", "a@example.com"), ctx)).entities == []
+    assert calls == ["/v1/breach-analytics"]
+
+
+# ---------------------------------------------------------------- 2.1: DKIM in mail security
+def _der(tag: int, body: bytes) -> bytes:
+    n = len(body)
+    size = bytes([n]) if n < 128 else bytes([0x80 | ((n.bit_length() + 7) // 8)]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([tag]) + size + body
+
+
+def _rsa_key(bits: int, *, spki: bool = True) -> str:
+    import base64
+
+    modulus = ((1 << (bits - 1)) | 1).to_bytes(bits // 8, "big")
+    rsa = _der(0x30, _der(0x02, b"\x00" + modulus) + _der(0x02, b"\x01\x00\x01"))
+    if spki:
+        algorithm = _der(0x30, _der(0x06, bytes.fromhex("2a864886f70d010101")) + b"\x05\x00")
+        rsa = _der(0x30, algorithm + _der(0x03, b"\x00" + rsa))
+    return base64.b64encode(rsa).decode()
+
+
+async def test_dkim_keys_at_common_selectors():
+    resolver = FakeResolver(
+        {
+            ("corp.example", "TXT"): ["v=spf1 -all"],
+            ("_dmarc.corp.example", "TXT"): ["v=DMARC1; p=reject"],
+            ("google._domainkey.corp.example", "TXT"): [f"v=DKIM1; k=rsa; p={_rsa_key(2048)}"],
+            ("selector1._domainkey.corp.example", "TXT"): [f"v=DKIM1; k=rsa; p={_rsa_key(1024)}"],
+            ("s1._domainkey.corp.example", "TXT"): [f"k=rsa; p={_rsa_key(512, spki=False)}"],
+            ("k1._domainkey.corp.example", "TXT"): ["v=DKIM1; p="],
+            ("fm1._domainkey.corp.example", "TXT"): ["v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="],
+            ("mail._domainkey.corp.example", "TXT"): ["not a dkim record"],
+        }
+    )
+    async with make_ctx(routes({}), resolver=resolver) as ctx:
+        result = await mail.mail_security(ent("domain", "corp.example"), ctx)
+    note = result.entities[0]
+    assert note.props["dkim"] == "google (rsa 2048), selector1 (rsa 1024), k1 (revoked), s1 (rsa 512), fm1 (ed25519)"
+    findings = {f.label: f for f in note.findings}
+    assert findings["Weak DKIM key"].severity == "high" and "s1" in findings["Weak DKIM key"].value
+    assert findings["Short DKIM key"].severity == "low"
+    asked = {name for name, rtype in resolver.calls if name.endswith("._domainkey.corp.example")}
+    assert len(asked) == len(mail.DKIM_SELECTORS)
+
+
+async def test_dkim_strong_keys_add_to_the_summary_and_wildcards_are_ignored():
+    resolver = FakeResolver(
+        {
+            ("corp.example", "TXT"): ["v=spf1 -all"],
+            ("_dmarc.corp.example", "TXT"): ["v=DMARC1; p=reject"],
+            ("google._domainkey.corp.example", "TXT"): [f"v=DKIM1; p={_rsa_key(2048)}"],
+        }
+    )
+    async with make_ctx(routes({}), resolver=resolver) as ctx:
+        result = await mail.mail_security(ent("domain", "corp.example"), ctx)
+    (info,) = result.entities[0].findings
+    assert info.severity == "info" and info.value.endswith("and publishes DKIM keys")
+
+    class Wildcard(FakeResolver):
+        async def query(self, name, rtype):
+            if name.endswith("._domainkey.corp.example"):
+                return ["v=DKIM1; p=" + _rsa_key(2048)]
+            return await super().query(name, rtype)
+
+    async with make_ctx(routes({}), resolver=Wildcard({("corp.example", "TXT"): ["v=spf1 -all"]})) as ctx:
+        result = await mail.mail_security(ent("domain", "corp.example"), ctx)
+    assert result.entities[0].props["dkim"].startswith("No key at the")
+
+
+async def test_dkim_lookups_that_fail_are_noted():
+    class Broken(FakeResolver):
+        async def query(self, name, rtype):
+            if name.endswith("._domainkey.corp.example"):
+                raise DnsError("timed out")
+            return await super().query(name, rtype)
+
+    async with make_ctx(routes({}), resolver=Broken({("corp.example", "TXT"): ["v=spf1 -all"]})) as ctx:
+        result = await mail.mail_security(ent("domain", "corp.example"), ctx)
+    assert "DKIM lookups failed" in result.note and "dkim" not in result.entities[0].props
+
+
+def test_rsa_key_sizes_from_der():
+    import base64
+
+    assert mail.rsa_bits(base64.b64decode(_rsa_key(4096))) == 4096
+    assert mail.rsa_bits(base64.b64decode(_rsa_key(1024, spki=False))) == 1024
+    assert mail.rsa_bits(b"\x30\x05\x02\x03") is None and mail.rsa_bits(b"") is None
+
+
+# ---------------------------------------------------------------- 2.1: GitHub repositories and organisations
+def _repo(name, pushed, **kw):
+    return {
+        "name": name,
+        "owner": {"login": "ada-quill"},
+        "html_url": f"https://github.com/ada-quill/{name}",
+        "pushed_at": pushed,
+        "created_at": "2020-01-01T00:00:00Z",
+        "fork": False,
+        **kw,
+    }
+
+
+async def test_github_repositories_and_organisations():
+    repos = [
+        _repo("old-notes", "2021-01-01T00:00:00Z"),
+        _repo("Field-Guide", "2025-02-01T00:00:00Z", description="A guide", language="Go", stargazers_count=7, forks_count=2, archived=False),
+        _repo("someone-elses", "2026-01-01T00:00:00Z", fork=True),
+    ]
+    orgs = [{"login": "quill-press", "description": "Small press", "avatar_url": "https://avatars.githubusercontent.com/u/1"}]
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.path, dict(request.url.params)))
+        return json_response(repos if request.url.path.endswith("/repos") else orgs)
+
+    async with make_ctx(handler) as ctx:
+        result = await github.github_repos(ent("username", "ada-quill"), ctx)
+    assert calls[0] == ("/users/ada-quill/repos", {"type": "owner", "sort": "pushed", "per_page": "30"})
+    (account,) = by_type(result.entities, "account")
+    assert account.value == "https://github.com/ada-quill"
+    found = by_type(result.entities, "repo")
+    assert [r.value for r in found] == [
+        "https://github.com/ada-quill/field-guide",
+        "https://github.com/ada-quill/old-notes",
+        "https://github.com/ada-quill/someone-elses",
+    ]
+    guide = found[0]
+    assert guide.label == "ada-quill/Field-Guide" and guide.url == guide.value and guide.confidence == "confirmed"
+    assert guide.props["stars"] == "7" and guide.props["language"] == "Go" and guide.props["fork"] == "no"
+    assert found[2].props["fork"] == "yes"
+    (org,) = by_type(result.entities, "org")
+    assert org.value == "https://github.com/quill-press" == org.url and org.label == "quill-press"
+    labels = {(e.source, e.target): e.label for e in result.edges}
+    assert labels[(account.id, guide.id)] == "owns" and labels[(account.id, org.id)] == "member of"
+    assert result.note is None
+
+
+async def test_github_repositories_missing_user_and_long_lists():
+    calls = []
+
+    def missing(request):
+        calls.append(request.url.path)
+        return httpx.Response(404)
+
+    async with make_ctx(missing) as ctx:
+        assert (await github.github_repos(ent("username", "nobody"), ctx)).entities == []
+    assert calls == ["/users/nobody/repos"]  # no organisations asked for a user that is not there
+
+    many = [_repo(f"r{i}", f"2024-01-{i + 1:02d}T00:00:00Z") for i in range(25)]
+    handler = routes({"api.github.com/users/ada-quill/repos": json_response(many), "api.github.com/users/ada-quill/orgs": json_response([])})
+    async with make_ctx(handler) as ctx:
+        result = await github.github_repos(ent("username", "ada-quill"), ctx)
+    assert len(by_type(result.entities, "repo")) == github.MAX_REPOS and "20 most recently pushed" in result.note
+
+    nothing = routes({"api.github.com/users/ada-quill/repos": json_response([]), "api.github.com/users/ada-quill/orgs": json_response([])})
+    async with make_ctx(nothing) as ctx:
+        assert (await github.github_repos(ent("username", "ada-quill"), ctx)).entities == []
+
+
+def test_repo_values_are_normalised():
+    assert github.repo_url("https://GitHub.com/Ada-Quill/Notes.git/") == "https://github.com/ada-quill/notes"
+    assert github.repo_url("https://github.com/ada-quill") is None
+    assert github.repo_url("http://github.com/ada-quill/notes") is None
+
+
+async def test_github_person_carries_the_website_domain():
+    handler = routes({"api.github.com/users/octocat": json_response(OCTOCAT)})
+    async with make_ctx(handler) as ctx:
+        result = await github.github_profile(ent("username", "octocat"), ctx)
+    assert by_type(result.entities, "person")[0].props["website"] == "github.blog"

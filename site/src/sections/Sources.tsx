@@ -1,11 +1,11 @@
-// 22 sources: which ones answer for each kind of input. Type something and the
+// The sources: which ones answer for each kind of input. Type something and the
 // matrix lights the column Vantage would ask; the hero's probe selects here too.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { detectKind } from "@app/lib/detect";
 import { cn } from "@app/lib/cn";
 import sites from "../data/sites.json";
-import { COUNT, INPUT_TYPES, MATRIX_ROWS, OFFLINE, ONLINE, SOURCES, TOTAL, countLine, sourcesFor, type InputType } from "../data/sources";
+import { COUNT, FOLLOW_ONLY, INPUT_TYPES, KEYED, KEY_SERVICES, MATRIX_ROWS, OFFLINE, ONLINE, SOURCES, TOTAL, countLine, sourcesFor, type InputType } from "../data/sources";
 import { setState, useStore, type Selected } from "../lib/store";
 import { useMedia, useReducedMotion } from "../lib/motion";
 import { Segmented } from "../ui/Segmented";
@@ -245,7 +245,7 @@ function MiniMatrix({ selected }: { selected: Selected }) {
 
 /** Phones: the miniature matrix, then the list for the chosen kind. */
 function Compact({ selected }: { selected: Selected }) {
-  const list = selected === "all" ? MATRIX_ROWS : sourcesFor(selected);
+  const list = selected === "all" ? [...MATRIX_ROWS, ...FOLLOW_ONLY] : sourcesFor(selected);
   return (
     <div className="mx-compact">
       <MiniMatrix selected={selected} />
@@ -354,8 +354,13 @@ export function Sources() {
     section.current?.querySelector<HTMLElement>('.chips [aria-checked="true"]')?.focus({ preventScroll: true });
   }, [chipFocus]);
 
+  const followOnly = FOLLOW_ONLY.length
+    ? ` ${FOLLOW_ONLY.map((s) => s.name).join(" and ")} ${FOLLOW_ONLY.length === 1 ? "has no column: it runs" : "have no column: they run"} on what another source found.`
+    : "";
   const line =
-    selected === "all" ? `${TOTAL} sources in all. ${ONLINE} reach the network and ${OFFLINE} work offline, from the input alone.` : countLine(selected);
+    selected === "all"
+      ? `${TOTAL} sources work without an API key: ${ONLINE} reach the network and ${OFFLINE} work offline, from the input alone. ${KEYED} more use a key for one of ${KEY_SERVICES} services, which you add in Settings.`
+      : countLine(selected);
 
   return (
     <section className="sec" id="sources" aria-labelledby="sources-title" ref={section}>
@@ -364,7 +369,7 @@ export function Sources() {
           id="sources"
           title={
             <>
-              <span className="h2-line">{TOTAL} sources.</span> <span className="h2-line">No accounts, no API keys.</span>
+              <span className="h2-line">{TOTAL} sources, no key needed.</span> <span className="h2-line">{KEYED} more with one.</span>
             </>
           }
           lead="Vantage works out what you typed from its shape and asks only the sources that can answer for it, all at once. Each one reports as soon as it answers, so nothing waits on the slowest."
@@ -382,8 +387,9 @@ export function Sources() {
           </div>
           <Sites />
           <p className="small src-foot">
-            Turn any source on or off in the app, in Settings under Sources. Phone parsing, Discord ID decoding, name guesses and the check against {THROWAWAY} throwaway inbox
-            services run offline.
+            Turn any source on or off in the app, in Settings under Sources. Phone parsing, Discord ID decoding, name guesses, paste site search links, the check against{" "}
+            {THROWAWAY} throwaway inbox services and the check against the bundled sanctions and scam lists run offline. Settings, under API keys, lists the {KEYED} that
+            need a key and where to get each one.{followOnly}
           </p>
         </div>
       </div>

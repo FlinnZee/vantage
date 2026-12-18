@@ -1,6 +1,7 @@
 """Outbound HTTP for every transform.
 
-All lookups go through Net.get(), which is where the safety rules live:
+All lookups go through Net.get() (or Net.post() for the few JSON-RPC services), which is
+where the safety rules live:
 - https only, never to loopback/private/link-local addresses (checked on every
   hop, again by a request hook as a backstop, and once more on the address a
   name actually resolves to when connecting directly)
@@ -38,6 +39,8 @@ from .settings import Settings
 log = logging.getLogger("vantage.net")
 
 MAX_BODY = 512 * 1024
+# what Net.post() sends at most; a JSON-RPC call is a few hundred bytes
+MAX_POST_BODY = 64 * 1024
 MAX_REDIRECTS = 3
 PER_HOST = 4
 REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
@@ -405,6 +408,31 @@ class Fetched:
 
 
 # ---------------------------------------------------------------- client
+def checked_url(url: str, params: dict[str, Any] | None = None) -> httpx.URL:
+    """url as httpx.URL with params added to any query it already has, or FetchError when it is
+    malformed or may not be contacted."""
+    try:
+        # httpx.URL(url, params=None) would drop the query that is already in url
+        target = httpx.URL(url) if not params else httpx.URL(url).copy_merge_params(params)
+    except (httpx.InvalidURL, ValueError, UnicodeError):
+        raise FetchError("the address is malformed", kind="blocked") from None
+    reason = blocked_url_reason(target)
+    if reason:
+        raise FetchError(f"refused to contact {shown_host(target)}: {reason}", kind="blocked")
+    return target
+
+
+def json_body(value: Any) -> bytes:
+    """value as a compact JSON request body, or FetchError when it is not JSON or too large."""
+    try:
+        body = json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError):
+        raise FetchError("the request body is not JSON", kind="blocked") from None
+    if len(body) > MAX_POST_BODY:
+        raise FetchError("the request body is too large", kind="blocked")
+    return body
+
+
 class Net:
     """One per run. Wraps a configured httpx client; use as an async context manager."""
 
@@ -478,17 +506,34 @@ class Net:
         max_bytes: int = MAX_BODY,
     ) -> Fetched:
         """GET with the safety rules above. policy=None means do not follow redirects."""
-        try:
-            target = httpx.URL(url, params=params)
-        except (httpx.InvalidURL, ValueError, UnicodeError):
-            raise FetchError("the address is malformed", kind="blocked") from None
-        reason = blocked_url_reason(target)
-        if reason:
-            raise FetchError(f"refused to contact {shown_host(target)}: {reason}", kind="blocked")
+        target = checked_url(url, params)
         async with self._limiter.slot(target.host):
             try:
                 return await asyncio.wait_for(
                     self._follow(target, headers or {}, policy, max_bytes), timeout=self.deadline
+                )
+            except asyncio.TimeoutError:
+                raise FetchError(f"{target.host} did not answer in time", kind="timeout") from None
+
+    async def post(
+        self,
+        url: str,
+        *,
+        json: Any,
+        headers: dict[str, str] | None = None,
+        max_bytes: int = MAX_BODY,
+    ) -> Fetched:
+        """POST json as the body, with the same rules as get(): host checks, proxy, deadline and
+        size cap. A redirect is never followed (a POST must not be replayed somewhere else); it
+        comes back as the response."""
+        target = checked_url(url)
+        body = json_body(json)
+        sent = {k: v for k, v in (headers or {}).items() if k.lower() != "content-type"}
+        sent["Content-Type"] = "application/json"
+        async with self._limiter.slot(target.host):
+            try:
+                return await asyncio.wait_for(
+                    self._once(target, sent, max_bytes, method="POST", content=body), timeout=self.deadline
                 )
             except asyncio.TimeoutError:
                 raise FetchError(f"{target.host} did not answer in time", kind="timeout") from None
@@ -534,10 +579,18 @@ class Net:
             hops.append(str(nxt))
             current = nxt
 
-    async def _once(self, url: httpx.URL, headers: dict[str, str], max_bytes: int) -> Fetched:
+    async def _once(
+        self,
+        url: httpx.URL,
+        headers: dict[str, str],
+        max_bytes: int,
+        *,
+        method: str = "GET",
+        content: bytes | None = None,
+    ) -> Fetched:
         assert self._client is not None, "Net used outside 'async with'"
         try:
-            async with self._client.stream("GET", url, headers=headers) as r:
+            async with self._client.stream(method, url, headers=headers, content=content) as r:
                 res = Fetched(url=str(r.url), status=r.status_code, headers=r.headers)
                 if r.status_code in REDIRECT_CODES:
                     return res

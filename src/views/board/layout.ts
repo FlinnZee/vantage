@@ -28,6 +28,7 @@ const ARC_STEP = 1.05;
 const GAP = 1.15; // spacing between neighbours along a ring or arc
 const ARC_SPAN = (200 * Math.PI) / 180;
 
+// the order results of one parent are laid around it, so related kinds sit next to each other
 const TYPE_ORDER: EntityType[] = [
   "person",
   "name",
@@ -35,16 +36,26 @@ const TYPE_ORDER: EntityType[] = [
   "username",
   "phone",
   "discord",
+  "pgp_key",
   "org",
   "location",
   "domain",
+  "certificate",
   "url",
+  "snapshot",
   "ip",
+  "asn",
   "service",
   "crypto",
   "wallet",
+  "transaction",
   "breach",
   "account",
+  "repo",
+  "post",
+  "paste",
+  "hash",
+  "file",
   "image",
 ];
 const TYPE_RANK = Object.fromEntries(TYPE_ORDER.map((t, i) => [t, i])) as Record<EntityType, number>;

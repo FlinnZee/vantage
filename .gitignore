@@ -17,6 +17,10 @@ src-tauri/vantage-logo.png
 backend/build/
 backend/dist/
 
+# release bundles: downloaded by CI, never committed
+.bundles/
+backend/engine/data/dbip-*.mmdb
+
 # editor / tooling
 .vscode/
 .idea/
@@ -34,6 +38,9 @@ Thumbs.db
 # local env
 .env
 .env.local
+
+# left by a dev engine run from the repo root
+engine.pid
 
 # build caches
 *.tsbuildinfo

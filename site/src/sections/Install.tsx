@@ -2,7 +2,7 @@
 // release card fills in from GitHub when the latest release answers.
 
 import { useStore, type Release } from "../lib/store";
-import { BUILD_FROM_SOURCE, INSTALL_GUIDE } from "../lib/links";
+import { BUILD_FROM_SOURCE, INSTALL_LINUX, INSTALL_MACOS } from "../lib/links";
 import { APP_VERSION } from "@app/version";
 import { DownloadButton, OutLink } from "../ui/Button";
 import { Figure } from "../ui/Figure";
@@ -54,12 +54,18 @@ export function Install() {
   return (
     <section className="sec" id="install" aria-labelledby="install-title">
       <div className="wrap split">
-        <Margin id="install" title="Install on Windows" lead="Windows 10 or 11, 64-bit. The lookup engine is inside the installer, so there is nothing else to set up.">
+        <Margin id="install" title="Install on Windows" lead="Windows 10 or 11, 64-bit. The lookup engine, Tor and the offline IP database are inside the installer, so there is nothing else to set up.">
           <div className="margin-notes">
-            <h3 className="h3">On macOS or Linux</h3>
+            <h3 className="h3">On Linux</h3>
             <p className="body">
-              There is no installer for them. You can build Vantage from source with Node 22, Rust and Python 3.12, and install what you built.{" "}
-              <OutLink href={INSTALL_GUIDE}>Follow the step-by-step guide</OutLink>
+              Each release also has a <span className="ident">.deb</span>, an <span className="ident">.rpm</span> and an AppImage for 64-bit x86. Install Tor from your
+              distribution to use Route through Tor.{" "}
+              <OutLink href={INSTALL_LINUX}>Follow the Linux steps</OutLink>
+            </p>
+            <h3 className="h3">On macOS</h3>
+            <p className="body">
+              There is no Mac download yet. You can build Vantage from source with Node 22, Rust and Python 3.12, and install what you built.{" "}
+              <OutLink href={INSTALL_MACOS}>Follow the step-by-step guide</OutLink>
             </p>
             <h3 className="h3">Updates</h3>
             <p className="body">Vantage compares its version with the latest GitHub release and links you to it. It never installs anything by itself.</p>

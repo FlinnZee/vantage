@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { AnimatePresence } from "motion/react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { ArrowsClockwise } from "@phosphor-icons/react";
 import { getSettings, putSettings } from "../../engine/api";
 import type { BackendSettings } from "../../engine/types";
 import { useApp } from "../../store/app";
 import { cn } from "../../lib/cn";
-import { Button, TextField } from "../../ui/controls";
+import { Button, Switch, TextField } from "../../ui/controls";
 import { Feedback, Group, NumberField, Row, SectionHead, readableError } from "../ui";
+import { NotInEngine, engineJson, useTor, useTorPolling } from "../../shell/torStatus";
 
 // Bounds the engine enforces (backend/engine/settings.py); checked here too so a
 // mistake shows up while typing rather than after Save.
@@ -61,6 +62,7 @@ export function EngineSection() {
   const [result, setResult] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
   const ids = { proxy: useId(), ua: useId() };
   const online = status === "online";
+  const tor = useTor((s) => s.status);
 
   const fetchSettings = useCallback(async () => {
     setLoad({ state: "loading" });
@@ -76,6 +78,23 @@ export function EngineSection() {
   useEffect(() => {
     if (online) void fetchSettings();
   }, [online, fetchSettings]);
+
+  // Turning Tor on or off changes the proxy inside the engine. Show the new one, unless the
+  // proxy field holds an edit of the person's own that is not saved yet.
+  const latest = useRef({ load, draft });
+  latest.current = { load, draft };
+  const syncProxy = useCallback(async () => {
+    let next: BackendSettings;
+    try {
+      next = await getSettings();
+    } catch {
+      return; // the next full load picks it up
+    }
+    const { load: was, draft: typed } = latest.current;
+    const untouched = !typed || was.state !== "ready" || typed.proxy.trim() === (was.saved.proxy ?? "");
+    setLoad({ state: "ready", saved: next });
+    if (untouched) setDraft((d) => (d ? { ...d, proxy: next.proxy ?? "" } : toDraft(next)));
+  }, []);
 
   useEffect(() => {
     if (result?.tone !== "good") return;
@@ -96,6 +115,12 @@ export function EngineSection() {
   }, [draft, saved]);
   const dirty = Object.keys(changes).length > 0;
   const proxyErr = draft ? proxyProblem(draft.proxy) : null;
+  // the built-in switch replaces the old way of pointing the proxy at a Tor of your own
+  const builtInTor = !!tor?.available;
+  // Tor's address is the proxy in effect (routing, or paused after a failure): a saved edit replaces it
+  const torStopped = tor?.state === "failed";
+  const torHoldsProxy = !!tor?.enabled && (tor.routing || (torStopped && !!tor.holding));
+  const leavesTor = torHoldsProxy && changes.proxy !== undefined && !proxyErr;
   const uaErr = draft ? uaProblem(draft.user_agent) : null;
   const disabled = !online || load.state !== "ready" || !draft;
 
@@ -108,6 +133,7 @@ export function EngineSection() {
       setLoad({ state: "ready", saved: next });
       setDraft(toDraft(next));
       setResult({ tone: "good", text: "Saved. Lookups from now on use these settings." });
+      if (changes.proxy !== undefined) void useTor.getState().refresh();
     } catch (e) {
       setResult({ tone: "bad", text: readableError(e, "The engine did not accept these settings.") });
     } finally {
@@ -165,15 +191,23 @@ export function EngineSection() {
 
       <fieldset disabled={disabled} className={cn("min-w-0 transition-opacity", disabled && "opacity-55")}>
         <Group>
+          <TorRow online={online && load.state === "ready"} onProxyChanged={syncProxy} />
           <Row
             title="Proxy"
             htmlFor={ids.proxy}
             help={
-              <>
-                Route every lookup through a proxy. Leave it empty to use the system proxy, if Windows has one, or to connect directly. Tor listens on{" "}
-                <span className="ident text-ink-2">socks5://127.0.0.1:9050</span> (Tor Browser uses port 9150). Prefer{" "}
-                <span className="ident text-ink-2">socks5h://</span> so names are resolved through the proxy too.
-              </>
+              builtInTor ? (
+                <>
+                  Route every lookup through a proxy of your own. Leave it empty to use the system proxy, if one is set, or to connect directly. Prefer{" "}
+                  <span className="ident text-ink-2">socks5h://</span> so names are resolved through the proxy too.
+                </>
+              ) : (
+                <>
+                  Route every lookup through a proxy. Leave it empty to use the system proxy, if one is set, or to connect directly. A Tor you run yourself listens on{" "}
+                  <span className="ident text-ink-2">socks5://127.0.0.1:9050</span> (Tor Browser uses port 9150). Prefer{" "}
+                  <span className="ident text-ink-2">socks5h://</span> so names are resolved through the proxy too.
+                </>
+              )
             }
           >
             <div className="flex items-center gap-2">
@@ -186,9 +220,11 @@ export function EngineSection() {
                 aria-invalid={!!proxyErr}
                 className={cn("flex-1", proxyErr && "!border-[rgba(255,107,98,.55)]")}
               />
-              <Button tone="plain" size="md" onClick={() => set("proxy", "socks5h://127.0.0.1:9050")}>
-                Use Tor
-              </Button>
+              {!builtInTor && (
+                <Button tone="plain" size="md" onClick={() => set("proxy", "socks5h://127.0.0.1:9050")}>
+                  Use Tor
+                </Button>
+              )}
               {draft?.proxy && (
                 <Button tone="quiet" size="md" onClick={() => set("proxy", "")}>
                   Clear
@@ -196,11 +232,23 @@ export function EngineSection() {
               )}
             </div>
             <AnimatePresence>
-              {proxyErr && (
-                <div className="mt-2">
+              {proxyErr ? (
+                <div key="err" className="mt-2">
                   <Feedback tone="bad">{proxyErr}</Feedback>
                 </div>
-              )}
+              ) : leavesTor ? (
+                <div key="tor" className="mt-2">
+                  <Feedback tone="neutral">
+                    {torStopped
+                      ? changes.proxy
+                        ? "Tor has stopped. Saving this sends lookups through this proxy instead, until Tor is started again."
+                        : "Tor has stopped. Saving an empty proxy lets lookups go out directly, or through the system proxy, until Tor is started again."
+                      : changes.proxy
+                        ? "Saving this stops routing lookups through Tor: they go through this proxy instead. Tor keeps running until you turn it off."
+                        : "Saving an empty proxy stops routing lookups through Tor: they go out directly, or through the system proxy. Tor keeps running until you turn it off."}
+                  </Feedback>
+                </div>
+              ) : null}
             </AnimatePresence>
           </Row>
 
@@ -294,6 +342,293 @@ export function EngineSection() {
             ) : null}
           </AnimatePresence>
         </div>
+      </div>
+
+      <BundledData online={online} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Tor and bundled data
+// Both talk to the engine directly: GET/PUT /tor (through the shared state in
+// shell/torStatus.ts, which the title bar's chip reads too) and GET /data, POST /data/update
+// (backend/engine/tor.py and backend/engine/data_updates.py).
+
+interface DataList {
+  id: string;
+  name: string;
+  description: string;
+  source: string;
+  licence: string;
+  /** the credit its licence asks for, one sentence */
+  credit: string;
+  updatable: boolean;
+  note: string | null;
+  in_use: "bundled" | "updated" | "missing";
+  /** ISO date of the copy in use */
+  version: string | null;
+  bundled: string | null;
+  updated: string | null;
+  /** one more sentence about it, e.g. "494 sites in use." */
+  detail: string | null;
+  checked: string | null;
+  error: string | null;
+}
+
+interface DataResult {
+  id: string;
+  outcome: "updated" | "current" | "failed" | "limited";
+  message: string;
+}
+
+interface DataOverview {
+  available: boolean;
+  message: string | null;
+  updating: boolean;
+  lists: DataList[];
+  results?: DataResult[];
+}
+
+function TorRow({ online, onProxyChanged }: { online: boolean; onProxyChanged: () => void }) {
+  const tor = useTor((s) => s.status);
+  const busy = useTor((s) => s.busy);
+  const [problem, setProblem] = useState<string | null>(null);
+  useTorPolling(online);
+
+  if (!tor || (!tor.available && !tor.enabled)) return null;
+
+  const flip = async (on: boolean) => {
+    setProblem(null);
+    const refused = await useTor.getState().flip(on);
+    if (refused) setProblem(readableError(new Error(refused), on ? "Tor could not be started." : "Tor could not be stopped."));
+    onProxyChanged();
+  };
+
+  const state = busy === "off" ? "stopping" : busy === "on" && tor.state !== "running" ? "starting" : tor.state;
+  const showStatus = problem || tor.enabled || busy;
+
+  return (
+    <Row
+      title="Route through Tor"
+      help="Starts the Tor program that comes with Vantage and sends every lookup through it, so sites see a Tor address instead of yours. If a proxy is set below when you turn it on, Tor reaches the Tor network through that proxy. Lookups get slower, and some sites refuse Tor."
+      control={<Switch checked={busy ? busy === "on" : tor.enabled} onChange={(v) => void flip(v)} label="Route every lookup through Tor" />}
+    >
+      {showStatus && (
+        <div className="rounded-tile border border-wire bg-ground px-3 py-2.5" role="status" aria-live="polite">
+          {problem ? (
+            <TorLine joint="error" text={problem} />
+          ) : state === "stopping" ? (
+            <TorLine joint="running" text="Stopping Tor and putting your proxy setting back" />
+          ) : state === "starting" ? (
+            <div>
+              <div className="flex items-center gap-2.5 text-small text-ink">
+                <span className="joint" data-state="running" />
+                <span className="min-w-0 flex-1">
+                  Connecting to the Tor network
+                  {tor.upstream && (
+                    <>
+                      {" "}
+                      through <span className="ident text-ink-2">{tor.upstream}</span>
+                    </>
+                  )}
+                </span>
+                <span className="tabular-nums text-ink-3">{tor.progress}%</span>
+              </div>
+              <div
+                className="ml-[16px] mt-2 h-[3px] overflow-hidden rounded-full bg-wire"
+                role="progressbar"
+                aria-label="Tor connection progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={tor.progress}
+              >
+                <motion.div
+                  className="h-full rounded-full bg-mint-2"
+                  initial={false}
+                  animate={{ width: `${Math.max(3, tor.progress)}%` }}
+                  transition={{ type: "spring", stiffness: 140, damping: 26 }}
+                />
+              </div>
+              <p className="ml-[16px] mt-1.5 text-small text-ink-3">
+                {tor.phase ?? "Starting"}
+                {tor.problem ? `. Tor reports ${tor.problem} and keeps trying.` : "."} Until it connects, lookups fail instead of going out directly.
+              </p>
+            </div>
+          ) : state === "running" && tor.routing ? (
+            <TorLine
+              joint="done"
+              text={
+                <>
+                  Connected. Every lookup goes through Tor at <span className="ident text-ink-2">{tor.proxy}</span>
+                  {tor.upstream ? (
+                    <>
+                      , and Tor reaches the network through <span className="ident text-ink-2">{tor.upstream}</span>.
+                    </>
+                  ) : (
+                    "."
+                  )}
+                </>
+              }
+            />
+          ) : state === "running" ? (
+            <div className="flex items-center gap-3">
+              <TorLine joint="skipped" text="Tor is running, but lookups use the proxy below instead." />
+              <Button tone="plain" size="sm" onClick={() => void flip(true)}>
+                Route through Tor
+              </Button>
+            </div>
+          ) : state === "failed" ? (
+            <div className="flex items-start gap-3">
+              <TorLine
+                joint="error"
+                text={
+                  <>
+                    {tor.error ?? "Tor stopped."}
+                    {tor.enabled && (
+                      <span className="mt-1 block text-ink-3">
+                        {!tor.holding
+                          ? "Lookups use the proxy below until you try again."
+                          : tor.available
+                            ? "Lookups stay paused until you try again or turn this off."
+                            : "Lookups stay paused until you turn this off."}
+                      </span>
+                    )}
+                  </>
+                }
+              />
+              {tor.available && (
+                <Button tone="plain" size="sm" icon={ArrowsClockwise} onClick={() => void flip(true)}>
+                  Try again
+                </Button>
+              )}
+            </div>
+          ) : (
+            <TorLine joint="running" text="Starting Tor" />
+          )}
+        </div>
+      )}
+    </Row>
+  );
+}
+
+function TorLine({ joint, text }: { joint: "done" | "running" | "error" | "skipped"; text: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-start gap-2.5 text-small text-ink-2">
+      <span className="joint mt-[5px]" data-state={joint} />
+      <span className="min-w-0">{text}</span>
+    </div>
+  );
+}
+
+function fullDate(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+function BundledData({ online }: { online: boolean }) {
+  const [data, setData] = useState<DataOverview | null>(null);
+  const [running, setRunning] = useState(false);
+  const [results, setResults] = useState<Record<string, DataResult>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await engineJson<DataOverview>("/data", "The bundled lists could not be read."));
+    } catch (e) {
+      if (e instanceof NotInEngine) setData(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (online) void load();
+  }, [online, load]);
+
+  if (!data) return null;
+  const canUpdate = data.available && data.lists.some((l) => l.updatable);
+
+  const update = async () => {
+    setRunning(true);
+    setProblem(null);
+    setResults({});
+    try {
+      // big files, maybe through Tor: give the engine its time
+      const answer = await engineJson<DataOverview>("/data/update", "The lists could not be updated.", { method: "POST", body: "{}" }, 6 * 60 * 1000);
+      setData(answer);
+      setResults(Object.fromEntries((answer.results ?? []).map((r) => [r.id, r])));
+    } catch (e) {
+      const timedOut = e instanceof DOMException && e.name === "TimeoutError";
+      setProblem(timedOut ? "The update took too long and was left to finish in the engine. Check again in a minute." : readableError(e, "The lists could not be updated."));
+      void load();
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  // the credit each licence asks for, for every list in use
+  const credits = [...new Set(data.lists.filter((l) => l.in_use !== "missing").map((l) => l.credit))];
+
+  return (
+    <section className="mt-10" aria-labelledby="bundled-data-title">
+      <div className="mb-3 flex items-end gap-4">
+        <div className="min-w-0 flex-1">
+          <h3 id="bundled-data-title" className="text-lead text-ink">
+            Bundled data
+          </h3>
+          <p className="mt-1 max-w-[60ch] text-small leading-[17px] text-ink-3">
+            Lists that come with Vantage and are read on this machine. Updates are downloaded by the engine through the proxy above, Tor included, and kept with your
+            settings. A newer version of Vantage brings newer lists of its own.
+          </p>
+        </div>
+        <Button tone="plain" icon={ArrowsClockwise} disabled={!online || running || !canUpdate} onClick={() => void update()}>
+          {running ? "Updating lists" : "Update lists"}
+        </Button>
+      </div>
+
+      {!data.available && data.message && <p className="mb-3 text-small text-ink-3">{data.message}</p>}
+
+      <Group className="py-3">
+        {data.lists.map((l) => (
+          <DataRow key={l.id} list={l} result={results[l.id]} running={running && l.updatable} />
+        ))}
+      </Group>
+
+      <AnimatePresence>
+        {problem && (
+          <div className="mt-3">
+            <Feedback tone="bad">{problem}</Feedback>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {credits.length > 0 && <p className="mt-3 max-w-[70ch] text-small leading-[17px] text-ink-3">{credits.join(" ")}</p>}
+    </section>
+  );
+}
+
+function DataRow({ list: l, result, running }: { list: DataList; result?: DataResult; running: boolean }) {
+  // "limited" is the list's source asking to come back later, not something broken
+  const limited = result?.outcome === "limited";
+  const failed = result ? result.outcome === "failed" : !!l.error;
+  const joint = running ? "running" : failed ? "error" : limited || l.in_use === "missing" ? "skipped" : "done";
+  const where = l.in_use === "updated" ? "Updated copy" : l.in_use === "bundled" ? "Came with Vantage" : "Not installed";
+  const line = result?.message ?? (l.error ? `The last update failed: ${l.error}` : null);
+  return (
+    <div className="flex items-start gap-3 border-t border-wire py-3 first:border-t-0 first:pt-1 last:pb-1">
+      <span className="joint mt-[7px]" data-state={joint} />
+      <div className="min-w-0 flex-1">
+        <div className="text-body text-ink">{l.name}</div>
+        <div className="mt-0.5 text-small leading-[17px] text-ink-3">
+          {l.description}
+          {l.detail ? ` ${l.detail}` : ""}
+          {!l.updatable && l.note ? ` ${l.note}` : ""}
+        </div>
+        {line && !running && (
+          <div className={cn("mt-1 text-small", failed ? "text-alarm" : result?.outcome === "updated" ? "text-mint" : "text-ink-2")}>{line}</div>
+        )}
+      </div>
+      <div className="flex-none pt-0.5 text-right text-small">
+        <div className="tabular-nums text-ink-2">{l.version ? fullDate(l.version) : l.in_use === "missing" ? "" : l.source}</div>
+        <div className="text-ink-3">{where}</div>
       </div>
     </div>
   );

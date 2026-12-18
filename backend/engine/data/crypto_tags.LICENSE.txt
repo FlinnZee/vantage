@@ -1,0 +1,106 @@
+crypto_tags.json: sanctioned, mixer and scam crypto addresses
+
+Vantage flags a crypto address when it is on one of the three lists in crypto_tags.json.
+The "Scam and sanctions lists" source checks the address that was searched; the
+transaction sources check every wallet on the other side of a transaction. Nothing is
+looked up online: the lists are read from this file. Taken on 2026-12-18.
+
+1. US Treasury sanctions list ("ofac" in the file), 1062 addresses
+
+   What it is: every digital currency address on the Specially Designated Nationals (SDN)
+   list of the US Treasury's Office of Foreign Assets Control, all assets (XBT, ETH, USDT,
+   TRX, LTC, SOL and others).
+   Source: https://github.com/0xB10C/ofac-sanctioned-digital-currency-addresses, branch
+   "lists" (the files sanctioned_addresses_<ASSET>.txt, generated every night from OFAC's
+   sdn_advanced.xml), commit 4acd0ef8ec5f6801dd2f9bab8a6ed7130f043cb0 of 2026-11-20.
+   Licence: the addresses are OFAC data, a work of the US government and in the public
+   domain in the United States (17 U.S.C. 105). The extraction tool and the lists branch
+   are by 0xB10C under the MIT License (text below).
+   What Vantage changed: merged the per-asset files into one list, removed duplicates
+   (EVM and bech32 addresses compared without case) and sorted it. The asset names are
+   kept in the file's "assets" field.
+
+2. Tornado Cash ("tornado" in the file), 90 addresses
+
+   What it is: the Ethereum addresses of Tornado Cash, a mixer. They were on the SDN list
+   from 2022 until the Treasury removed Tornado Cash from it on 21 March 2025.
+   Source: the same repository's "lists" branch: the 90 addresses in
+   sanctioned_addresses_ETH.txt at commit 0f512cc (2025-03-05) that are gone at commit
+   9afb975 (2025-03-22), the nightly update that followed the delisting. Every removal in
+   that update was an Ethereum address and none has come back since.
+   Licence: as for list 1 (public domain OFAC data; the lists branch under the MIT License).
+   What Vantage changed: only the selection described above.
+
+3. MyEtherWallet darklist ("mew-darklist" in the file), 652 addresses
+
+   What it is: Ethereum addresses MyEtherWallet's community reported as phishing, fake
+   token sales, fake support and other scams, with the note and date of each report.
+   Source: https://github.com/MyEtherWallet/ethereum-lists, file
+   src/addresses/addresses-darklist.json, commit 8f86cba9b58db79608ece8fa784775b3c41e2e26
+   (SHA-256 of the file: cd6d4491e0309c17f79c1c3245fb46b069077e9c0bdc00a9dbe08f3770f9dbab,
+   715 entries).
+   Licence: MIT License, Copyright (c) 2020 MyEtherWallet (text below).
+   What Vantage changed: removed duplicates (the same address in another case, keeping
+   the first entry that has a note), shortened notes to 200 characters, wrote dates as
+   YYYY-MM-DD (16 entries used M/D/YY) and dropped dates that could not be read.
+
+Updating
+
+Download the lists branch of the first repository (git clone --branch lists
+https://github.com/0xB10C/ofac-sanctioned-digital-currency-addresses.git) and the darklist
+file, then from the backend folder run:
+
+    python -c "import sys; from engine.transforms.chain_tags import rebuild; sys.exit(rebuild(sys.argv[1:]))" \
+        --ofac <the cloned folder> --ofac-version "lists branch, commit <sha> (<date>)" \
+        --darklist addresses-darklist.json --darklist-version "master branch, commit <sha>" \
+        --tornado tornado.txt --out engine/data/crypto_tags.json
+
+tornado.txt is the list of addresses in section 2, one per line (keep the one built into
+the current file unless the Treasury designates Tornado Cash again). Update the commits,
+counts and hash above and run the backend tests (tests/test_crypto_tags.py checks the file).
+
+-------------------------------------------------------------------------------
+MIT License (ofac-sanctioned-digital-currency-addresses)
+
+Copyright (c) 2021 0xB10C
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+MIT License (ethereum-lists)
+
+Copyright (c) 2020 MyEtherWallet
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

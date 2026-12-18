@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { CopySimple, FileCsv, FileHtml, Printer, ShareNetwork, type Icon } from "@phosphor-icons/react";
+import { BracketsCurly, CopySimple, FileCsv, FileHtml, FilePng, FileSvg, Printer, ShareNetwork, type Icon } from "@phosphor-icons/react";
 import { useApp } from "../store/app";
 import { plural } from "../lib/format";
 import { Portal } from "../ui/overlays";
-import { copySummaryMarkdown, exportEntitiesCsv, exportHtmlReport, printReport, saveCaseFile } from "./actions";
+import { copySummaryMarkdown, exportEntitiesCsv, exportGraphJson, exportGraphPng, exportGraphSvg, exportHtmlReport, printReport, saveCaseFile } from "./actions";
 
 // The toolbar opens the menu 240px left of its button's right edge; line our own
 // (wider) right edge up with the button instead.
@@ -27,10 +27,18 @@ const ITEMS: Item[] = [
   { id: "md", icon: CopySimple, label: "Copy summary", detail: "Markdown on the clipboard, ready for a ticket or a chat.", run: copySummaryMarkdown },
 ];
 
+// the board itself, as drawn: a picture to paste somewhere, or the graph as data
+const GRAPH: Item[] = [
+  { id: "png", icon: FilePng, label: "PNG", detail: "The board as an image, at twice its size on screen.", run: exportGraphPng },
+  { id: "svg", icon: FileSvg, label: "SVG", detail: "The board as a drawing that stays sharp at any size.", run: exportGraphSvg },
+  { id: "json", icon: BracketsCurly, label: "JSON", detail: "Every result and link as a graph other tools can read.", run: exportGraphJson },
+];
+
 export function ExportMenu({ x, y, onClose }: { x: number; y: number; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const count = useApp((s) => Object.keys(s.doc.entities).length);
+  const boardItems = useApp((s) => Object.keys(s.doc.images).length + Object.keys(s.doc.notes).length);
   const findings = useApp((s) => Object.values(s.doc.entities).reduce((n, e) => n + (e.findings?.length ?? 0), 0));
   const name = useApp((s) => s.doc.name);
   const [pos, setPos] = useState({ left: x + TOOLBAR_ANCHOR - WIDTH, top: y });
@@ -140,6 +148,33 @@ export function ExportMenu({ x, y, onClose }: { x: number; y: number; onClose: (
               </button>
             );
           })}
+        </div>
+        <div className="border-t border-wire px-3.5 pb-2.5 pt-2">
+          <div className="mb-1.5 text-micro text-ink-3">The board</div>
+          <div className="grid grid-cols-3 gap-1">
+            {GRAPH.map((it, k) => {
+              const I = it.icon;
+              const i = ITEMS.length + k;
+              return (
+                <button
+                  key={it.id}
+                  ref={(el) => {
+                    buttons.current[i] = el;
+                  }}
+                  type="button"
+                  role="menuitem"
+                  title={it.detail}
+                  aria-label={`Board as ${it.label}. ${it.detail}`}
+                  disabled={empty && !boardItems}
+                  onClick={() => run(it)}
+                  className="group flex h-9 items-center justify-center gap-1.5 rounded-[9px] border border-wire bg-plate-hi text-small text-ink-2 outline-none transition-colors duration-100 hover:border-wire-hi hover:bg-plate-top hover:text-ink focus-visible:border-wire-hi focus-visible:bg-plate-top focus-visible:text-ink disabled:opacity-40"
+                >
+                  <I size={15} className="text-ink-3 transition-colors group-hover:text-ink-2" />
+                  {it.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
         <p className="border-t border-wire px-3.5 py-2.5 text-micro leading-[15px] text-ink-3">
           {empty

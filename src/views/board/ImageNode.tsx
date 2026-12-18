@@ -1,6 +1,6 @@
 import { memo, useState, type CSSProperties } from "react";
 import { Handle, Position, useViewportStore, type NodeProps } from "@xyflow/react";
-import { ImageBroken } from "@phosphor-icons/react";
+import { Copy, ImageBroken } from "@phosphor-icons/react";
 import { cn } from "../../lib/cn";
 import { takeFreshNode, useBoardUI } from "./boardStore";
 import { LOD_ZOOM, type ImageNodeT } from "./types";
@@ -9,6 +9,7 @@ const ROWS = ["Camera", "Taken", "GPS", "Lens", "Software"];
 
 function ImageNodeView({ id, data }: NodeProps<ImageNodeT>) {
   const img = data.image;
+  const twin = data.twin;
   const [fresh] = useState(() => takeFreshNode(id));
   const dim = useBoardUI((s) => s.focus != null && !s.focus.has(id));
   const far = useViewportStore((s) => s.transform[2] < LOD_ZOOM);
@@ -54,6 +55,15 @@ function ImageNodeView({ id, data }: NodeProps<ImageNodeT>) {
             <div className="truncate text-body font-[560] text-ink" title={img.name}>
               {img.name}
             </div>
+            {twin && (
+              <div className="mt-1 flex items-center gap-1.5 text-micro font-[560] text-sev-low" title={twin.sameFile ? "The same file, byte for byte" : "The perceptual hashes are close: the same picture, maybe resized or recompressed"}>
+                <Copy size={11} weight="bold" className="flex-none" />
+                <span className="truncate">
+                  {twin.sameFile ? "Same file as " : "Same picture as "}
+                  {twin.name}
+                </span>
+              </div>
+            )}
             {rows.length ? (
               <dl className="mt-1.5 grid grid-cols-[52px_1fr] gap-x-2 gap-y-[3px] text-micro">
                 {rows.map((k) => (

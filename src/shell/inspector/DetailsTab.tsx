@@ -1,24 +1,34 @@
 import { memo, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowSquareOut, CaretDown, CopySimple, GlobeHemisphereWest, PushPin, ShareNetwork, Trash } from "@phosphor-icons/react";
+import { ArrowSquareOut, CaretDown, CopySimple, Eye, EyeSlash, GlobeHemisphereWest, LineSegment, PushPin, ShareNetwork, Target, Trash, X } from "@phosphor-icons/react";
 import type { Entity, GeoPoint, SourceInfo } from "../../engine/types";
 import { SEVERITY_RANK } from "../../engine/types";
 import { useApp, useSelected, type RemovedSnapshot } from "../../store/app";
+import { isManual, marksOf } from "../../store/merge";
 import { cn } from "../../lib/cn";
-import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, canPivot, isAlarm } from "../../lib/entity";
+import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, isAlarm, useCanPivot } from "../../lib/entity";
 import { isoDay, plural } from "../../lib/format";
 import { pivotLinks, type PivotLink } from "../../lib/pivot";
+import { chainOf } from "../../lib/detect";
 import { IconButton } from "../../ui/controls";
 import { ConfidenceBadge, Joint, SeverityPill, TypeTile, tileState } from "../../ui/entity-bits";
 import { confirmAsk } from "../../ui/ask";
 import { copyWithToast } from "../../report/clipboard";
 import { CopyGlyph, Section, humanKey, identLabel, isUrl, looksLikeIdent, openLink } from "./bits";
 import { CaseSummary } from "./CaseSummary";
+import { TagEditor } from "./Marks";
+import { PhotoDetails } from "./PhotoDetails";
 import { RemoteImg } from "../../ui/RemoteImg";
+import { hideOnBoard, pictureUrl, removeLink } from "../../views/board/actions";
+import { startLinking } from "../../views/board/boardStore";
+import { reverseByUrl } from "../../views/board/media/reverse";
 
 export function DetailsTab() {
   const selected = useSelected();
-  return selected ? <EntityDetails e={selected} /> : <CaseSummary />;
+  const photo = useApp((s) => (s.selectedPhoto ? s.doc.images[s.selectedPhoto] : undefined));
+  if (selected) return <EntityDetails e={selected} />;
+  if (photo) return <PhotoDetails img={photo} />;
+  return <CaseSummary />;
 }
 
 // ------------------------------------------------------------------ entity
@@ -93,6 +103,8 @@ const EntityDetails = memo(function EntityDetails({ e }: { e: Entity }) {
 
 function Header({ e }: { e: Entity }) {
   const pinned = useApp((s) => s.doc.pinned.includes(e.id));
+  const target = useApp((s) => !!s.doc.targets?.includes(e.id));
+  const hidden = useApp((s) => !!s.doc.hidden?.includes(e.id));
   const sameValue = e.label.trim().toLowerCase() === e.value.trim().toLowerCase();
   const state = e.seed ? "seed" : isAlarm(e) ? "alarm" : "idle";
   // "input" is how the engine marks the thing you typed; it is not a source worth listing
@@ -125,6 +137,7 @@ function Header({ e }: { e: Entity }) {
           <div className="flex h-5 items-center gap-1.5 text-small text-ink-3">
             <span>{TYPE_META[e.type].one}</span>
             {e.seed && <Tag tone="mint">Seed</Tag>}
+            {target && <Tag tone="mint">Target</Tag>}
             {pinned && <Tag>Pinned</Tag>}
             {!e.seed && e.depth != null && e.depth > 0 && <span className="text-ink-4">{plural(e.depth, "hop")} out</span>}
           </div>
@@ -175,7 +188,24 @@ function Header({ e }: { e: Entity }) {
         </div>
       )}
 
-      <Actions e={e} pinned={pinned} />
+      <TagEditor id={e.id} />
+
+      {hidden && (
+        <div className="relative mt-3 flex items-center gap-2 rounded-tile border border-wire bg-ground py-1.5 pl-2.5 pr-1.5 text-small text-ink-3">
+          <EyeSlash size={13} className="flex-none" />
+          <span className="min-w-0 flex-1">Hidden on the board</span>
+          <button
+            type="button"
+            onClick={() => useApp.getState().showOnBoard([e.id])}
+            className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-small text-ink-2 transition-colors hover:bg-plate-hi hover:text-ink"
+          >
+            <Eye size={12} />
+            Show it
+          </button>
+        </div>
+      )}
+
+      <Actions e={e} pinned={pinned} target={target} hidden={hidden} />
     </div>
   );
 }
@@ -219,6 +249,7 @@ function snapshotOf(id: string): RemovedSnapshot {
     positions: d.positions[id] ? { [id]: d.positions[id] } : {},
     pinned: d.pinned.filter((p) => p === id),
     seedId: d.seedId === id ? id : undefined,
+    marks: marksOf(d, [id]),
   };
 }
 
@@ -234,16 +265,22 @@ function asText(e: Entity): string {
   return lines.join("\n");
 }
 
-function Actions({ e, pinned }: { e: Entity; pinned: boolean }) {
+function Actions({ e, pinned, target, hidden }: { e: Entity; pinned: boolean; target: boolean; hidden: boolean }) {
   // only a plain web address gets the button; anything else would just be refused on click
   const page = [e.url, e.value].find((u): u is string => typeof u === "string" && isUrl(u));
   const status = useApp((s) => s.backend.status);
   const allSources = useApp((s) => s.backend.sources);
   const expanding = useApp((s) => Object.values(s.runs).some((r) => r.status === "running" && r.entityId === e.id && r.caseId === s.doc.id));
   const [picker, setPicker] = useState(false);
+  const canPivot = useCanPivot();
   const pivot = canPivot(e);
   const online = status === "online";
-  const usable = useMemo(() => allSources.filter((s) => s.enabled && s.accepts.includes(e.type)), [allSources, e.type]);
+  // a chain's own sources only for an address of that chain, as the engine decides it
+  const chain = e.type === "crypto" ? chainOf(e.value) : null;
+  const usable = useMemo(
+    () => allSources.filter((s) => s.enabled && s.accepts.includes(e.type) && (!s.chains?.length || (chain !== null && s.chains.includes(chain)))),
+    [allSources, e.type, chain],
+  );
 
   const reason = !pivot
     ? `${TYPE_META[e.type].many} cannot be sent back through the sources. The links under Search the web are the next step.`
@@ -303,6 +340,19 @@ function Actions({ e, pinned }: { e: Entity; pinned: boolean }) {
             active={pinned}
             size={26}
             onClick={() => useApp.getState().togglePin(e.id)}
+          />
+          <IconButton
+            icon={Target}
+            label={target ? "No longer a target" : "Mark as target"}
+            active={target}
+            size={26}
+            onClick={() => useApp.getState().setTarget([e.id], !target)}
+          />
+          <IconButton
+            icon={hidden ? Eye : EyeSlash}
+            label={hidden ? "Show on the board" : "Hide on the board"}
+            size={26}
+            onClick={() => (hidden ? useApp.getState().showOnBoard([e.id]) : hideOnBoard([e.id]))}
           />
           <IconButton icon={Trash} label="Remove from case" size={26} className="hover:!text-alarm" onClick={() => void remove()} />
         </div>
@@ -486,32 +536,44 @@ const MiniLocator = memo(function MiniLocator({ lat, lon }: { lat: number; lon: 
   );
 });
 
+interface Link {
+  other: Entity;
+  label?: string;
+  edgeId: string;
+}
+
 function Connections({ e, index }: { e: Entity; index: number }) {
   const edges = useApp((s) => s.doc.edges);
   const entities = useApp((s) => s.doc.entities);
   const select = useApp((s) => s.select);
   const [all, setAll] = useState(false);
 
-  const { from, to } = useMemo(() => {
-    const from: { other: Entity; label?: string }[] = [];
-    const to: { other: Entity; label?: string }[] = [];
+  const view = useApp((s) => s.view);
+  const { from, to, hand } = useMemo(() => {
+    const from: Link[] = [];
+    const to: Link[] = [];
+    const hand: Link[] = [];
     for (const ed of Object.values(edges)) {
-      if (ed.target === e.id && entities[ed.source]) from.push({ other: entities[ed.source], label: ed.label });
-      else if (ed.source === e.id && entities[ed.target]) to.push({ other: entities[ed.target], label: ed.label });
+      const other = ed.target === e.id ? entities[ed.source] : ed.source === e.id ? entities[ed.target] : undefined;
+      if (!other) continue;
+      const row = { other, label: ed.label, edgeId: ed.id };
+      // a link drawn by hand has no direction worth reading; it gets its own list
+      if (isManual(ed)) hand.push(row);
+      else if (ed.target === e.id) from.push(row);
+      else to.push(row);
     }
-    return { from, to };
+    return { from, to, hand };
   }, [edges, entities, e.id]);
 
-  const total = from.length + to.length;
-  if (!total) return null;
+  const total = from.length + to.length + hand.length;
   const LIMIT = 10;
   // a hub can be found from dozens of places; keep a few of its leads in view either way
   const fromShown = all ? from : from.slice(0, LIMIT);
   const toShown = all ? to : to.slice(0, Math.max(3, LIMIT - fromShown.length));
   const hidden = from.length - fromShown.length + to.length - toShown.length;
 
-  const row = ({ other, label }: { other: Entity; label?: string }) => (
-    <li key={other.id}>
+  const row = ({ other, label, edgeId }: Link, manual = false) => (
+    <li key={`${other.id}|${edgeId}`} className="group/row relative">
       <button
         type="button"
         onClick={() => select(other.id)}
@@ -519,23 +581,56 @@ function Connections({ e, index }: { e: Entity; index: number }) {
       >
         <TypeTile type={other.type} size={24} state={tileState(other, false)} />
         <span className={cn("min-w-0 flex-1 truncate text-body text-ink-2 group-hover:text-ink", identLabel(other) && "ident text-small")}>{other.label}</span>
-        {label && <span className="max-w-[96px] flex-none truncate text-micro text-ink-3">{label}</span>}
+        {label && <span className={cn("max-w-[96px] flex-none truncate text-micro text-ink-3", manual && "group-hover/row:mr-6")}>{label}</span>}
       </button>
+      {manual && (
+        <button
+          type="button"
+          aria-label={`Remove the link to ${other.label}`}
+          title="Remove this link"
+          onClick={() => removeLink(edgeId)}
+          className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-[6px] text-ink-3 opacity-0 transition-opacity hover:bg-plate-top hover:text-alarm focus-visible:opacity-100 group-hover/row:opacity-100"
+        >
+          <X size={12} />
+        </button>
+      )}
     </li>
   );
 
+  const drawLink = () => {
+    if (view !== "board") useApp.getState().setView("board");
+    startLinking(e.id);
+  };
+
   return (
-    <Section title="Connections" count={total} index={index}>
+    <Section
+      title="Connections"
+      count={total || undefined}
+      index={index}
+      aside={
+        <button type="button" onClick={drawLink} className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-micro text-ink-3 transition-colors hover:bg-plate-hi hover:text-ink-2">
+          <LineSegment size={12} />
+          Link to another card
+        </button>
+      }
+    >
+      {!total && <p className="px-1.5 text-small text-ink-3">Nothing links here yet. Draw a link to tie it to another result.</p>}
+      {hand.length > 0 && (
+        <>
+          <div className="mb-1 px-1.5 text-micro text-ink-3">Linked by hand</div>
+          <ul className="mb-2">{hand.map((l) => row(l, true))}</ul>
+        </>
+      )}
       {fromShown.length > 0 && (
         <>
           <div className="mb-1 px-1.5 text-micro text-ink-3">Found from</div>
-          <ul className="mb-2">{fromShown.map(row)}</ul>
+          <ul className="mb-2">{fromShown.map((l) => row(l))}</ul>
         </>
       )}
       {toShown.length > 0 && (
         <>
           <div className="mb-1 px-1.5 text-micro text-ink-3">Leads to</div>
-          <ul>{toShown.map(row)}</ul>
+          <ul>{toShown.map((l) => row(l))}</ul>
         </>
       )}
       {hidden > 0 && (
@@ -570,7 +665,9 @@ function WebLinks({ e, index }: { e: Entity; index: number }) {
   const links = useMemo(() => {
     const seen = new Set<string>();
     const out: PivotLink[] = [];
-    for (const l of [...pivotLinks(e), ...extraLinks(e)]) {
+    const picture = pictureUrl(e);
+    const reverse = picture ? reverseByUrl(picture).map((l) => ({ ...l, label: `${l.label}, this picture` })) : [];
+    for (const l of [...pivotLinks(e), ...extraLinks(e), ...reverse]) {
       if (seen.has(l.url) || seen.has(l.label)) continue;
       seen.add(l.url);
       seen.add(l.label);

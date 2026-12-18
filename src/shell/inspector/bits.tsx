@@ -3,8 +3,9 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy } from "@phosphor-icons/react";
-import type { Entity, EntityType } from "../../engine/types";
+import type { Entity } from "../../engine/types";
 import { cn } from "../../lib/cn";
+import { isIdentType } from "../../lib/entity";
 import { openExternal } from "../../lib/pivot";
 import { useApp } from "../../store/app";
 import { writeClipboard } from "../../report/clipboard";
@@ -123,13 +124,10 @@ export function looksLikeIdent(v: unknown): boolean {
   return URL_RE.test(t) || EMAIL_RE.test(t) || IP_RE.test(t) || HASH_RE.test(t) || HANDLE_RE.test(t) || COORD_RE.test(t);
 }
 
-// types whose value is itself an identifier, so a label that just repeats it is set in mono
-const IDENT_TYPES = new Set<EntityType>(["email", "username", "phone", "domain", "url", "ip", "crypto", "wallet", "discord"]);
-
-/** Should this entity's label be set as an identifier? */
+/** Should this entity's label be set as an identifier? Types whose value is an identifier are, when the label repeats it. */
 export function identLabel(e: Pick<Entity, "type" | "label" | "value">): boolean {
   if (looksLikeIdent(e.label)) return true;
-  return IDENT_TYPES.has(e.type) && e.label.trim().toLowerCase() === e.value.trim().toLowerCase();
+  return isIdentType(e.type) && e.label.trim().toLowerCase() === e.value.trim().toLowerCase();
 }
 
 /** Is a run's label (what was searched or expanded) an identifier? */

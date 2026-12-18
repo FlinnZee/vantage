@@ -5,6 +5,7 @@
 
 import { isTauri } from "../engine/api";
 import type { Entity } from "../engine/types";
+import { chainOf } from "./detect";
 
 export interface PivotLink {
   label: string;
@@ -45,8 +46,39 @@ function webAddress(e: Entity): string | null {
   return [e.url, e.value.trim()].find((u): u is string => !!u && /^https?:\/\/[^\s]+$/i.test(u)) ?? null;
 }
 
-function isEth(v: string) {
-  return /^0x[a-fA-F0-9]{40}$/.test(v);
+// Block explorers for the chain the address belongs to (the same reading the engine uses),
+// so a Litecoin or Tron address is not sent to a Bitcoin explorer.
+function explorers(v: string): PivotLink[] {
+  const a = q(v.trim());
+  switch (chainOf(v)) {
+    case "bitcoin":
+      return [
+        { label: "mempool.space", url: `https://mempool.space/address/${a}` },
+        { label: "Blockchain.com", url: `https://www.blockchain.com/explorer/addresses/btc/${a}` },
+        { label: "Blockchair", url: `https://blockchair.com/bitcoin/address/${a}` },
+      ];
+    case "ethereum":
+      return [
+        { label: "Etherscan", url: `https://etherscan.io/address/${a}` },
+        { label: "Blockchair", url: `https://blockchair.com/ethereum/address/${a}` },
+      ];
+    case "litecoin":
+      return [
+        { label: "litecoinspace.org", url: `https://litecoinspace.org/address/${a}` },
+        { label: "Blockchair", url: `https://blockchair.com/litecoin/address/${a}` },
+      ];
+    case "dogecoin":
+      return [{ label: "Blockchair", url: `https://blockchair.com/dogecoin/address/${a}` }];
+    case "tron":
+      return [{ label: "Tronscan", url: `https://tronscan.org/#/address/${a}` }];
+    case "solana":
+      return [
+        { label: "Solscan", url: `https://solscan.io/account/${a}` },
+        { label: "Solana Explorer", url: `https://explorer.solana.com/address/${a}` },
+      ];
+    default:
+      return [{ label: "Blockchair", url: `https://blockchair.com/search?q=${a}` }];
+  }
 }
 
 function coords(e: Entity): { lat: number; lon: number } | null {
@@ -136,18 +168,7 @@ export function pivotLinks(e: Entity): PivotLink[] {
       ];
     case "crypto":
     case "wallet":
-      return isEth(v)
-        ? [
-            { label: "Etherscan", url: `https://etherscan.io/address/${q(v)}` },
-            { label: "Blockchair", url: `https://blockchair.com/ethereum/address/${q(v)}` },
-            { label: "Google", url: `https://www.google.com/search?q=${quoted(v)}` },
-          ]
-        : [
-            { label: "mempool.space", url: `https://mempool.space/address/${q(v)}` },
-            { label: "Blockchain.com", url: `https://www.blockchain.com/explorer/addresses/btc/${q(v)}` },
-            { label: "Blockchair", url: `https://blockchair.com/bitcoin/address/${q(v)}` },
-            { label: "Google", url: `https://www.google.com/search?q=${quoted(v)}` },
-          ];
+      return [...explorers(v), { label: "Google", url: `https://www.google.com/search?q=${quoted(v)}` }];
     case "discord":
       return [{ label: "Discord lookup", url: `https://discordlookup.com/user/${q(v)}` }, ...web(v).slice(0, 2)];
     case "org":
@@ -182,6 +203,12 @@ export function pivotLinks(e: Entity): PivotLink[] {
     }
     case "image":
       return [{ label: "Google", url: `https://www.google.com/search?q=${quoted(e.label)}` }];
+    case "hash":
+      // Shodan indexes every web server's favicon by this hash, so it finds the other hosts using the same icon
+      if (e.props?.algorithm === "mmh3" && /^-?\d{1,10}$/.test(v)) {
+        return [{ label: "Shodan favicon search", url: `https://www.shodan.io/search?query=${q(`http.favicon.hash:${v}`)}` }, ...web(v)];
+      }
+      return web(e.label);
     default:
       return web(e.label);
   }
