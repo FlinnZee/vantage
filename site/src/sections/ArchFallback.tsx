@@ -64,7 +64,8 @@ const WIDE: Layout = {
     [642, 160, 22, 22],
   ],
   panel: grid(704, 118, 6, 3, 21, 7),
-  lit: 8,
+  // the first source in the middle row, so the lit path never crosses another one
+  lit: 6,
   update: [505, 290, 30, 30],
   updateWire: [
     [520, 202],
@@ -100,12 +101,13 @@ const TALL: Layout = {
   ],
   route: [166, 524, 56, 56],
   hops: [
-    [150, 600, 20, 20],
-    [214, 614, 20, 20],
-    [176, 636, 20, 20],
+    [150, 598, 20, 20],
+    [214, 612, 20, 20],
+    [176, 634, 20, 20],
   ],
-  panel: grid(40, 674, 6, 3, 30, 14),
-  lit: 8,
+  panel: grid(40, 680, 6, 3, 30, 14),
+  // a source in the top row, so the lit path never crosses another one
+  lit: 3,
   update: [40, 539, 26, 26],
   updateWire: [
     [166, 552],

@@ -24,6 +24,8 @@ export interface Preset {
   tiles: Record<string, Spot>;
   pill: { x: number; y: number; w: number; h: number };
   helperY: number;
+  /** where the "Demo case" chip's top-left corner sits, in design pixels (the chip itself is not scaled) */
+  chip: { x: number; y: number };
 }
 
 export const DESKTOP: Preset = {
@@ -73,6 +75,8 @@ export const DESKTOP: Preset = {
   },
   pill: { x: 160, y: 484, w: 560, h: 50 },
   helperY: 550,
+  // clear of the end of the headline's first line, which reaches toward the board
+  chip: { x: 72, y: 6 },
 };
 
 export const MOBILE: Preset = {
@@ -82,20 +86,22 @@ export const MOBILE: Preset = {
   tile: 34,
   seedTile: 46,
   labelSize: 11,
+  // the hub waits at the top of the board, so a phone's first screen shows it,
+  // right under the chip; the lens folds into the seed just above it
   hub: {
     x: 170,
-    y: 286,
+    y: 150,
     core: 72,
     tile: 38,
     tiles: {
-      username: { x: 90, y: 198, label: "above" },
-      name: { x: 250, y: 198, label: "above" },
-      email: { x: 35, y: 263, label: "below" },
-      phone: { x: 305, y: 263, label: "below" },
-      discord: { x: 35, y: 333, label: "below" },
-      domain: { x: 305, y: 333, label: "below" },
-      crypto: { x: 90, y: 384, label: "below" },
-      ip: { x: 250, y: 384, label: "below" },
+      username: { x: 90, y: 62, label: "above" },
+      name: { x: 250, y: 62, label: "above" },
+      email: { x: 35, y: 127, label: "below" },
+      phone: { x: 305, y: 127, label: "below" },
+      discord: { x: 35, y: 197, label: "below" },
+      domain: { x: 305, y: 197, label: "below" },
+      crypto: { x: 90, y: 248, label: "below" },
+      ip: { x: 250, y: 248, label: "below" },
     },
   },
   tiles: {
@@ -120,20 +126,25 @@ export const MOBILE: Preset = {
   },
   pill: { x: 0, y: 566, w: 340, h: 44 },
   helperY: 624,
+  chip: { x: 0, y: -8 },
 };
 
-/** The Read figure: cards drawn the way the board draws them up close. */
+/**
+ * The Read figure: cards drawn the way the board draws them up close. Columns
+ * sit 320px apart, so every wire runs at least 48px between its cards and its
+ * joint is clear of both (Read.tsx checks this in development).
+ */
 export const READ_FIGURE = {
-  w: 1120,
-  h: 580,
+  w: 1240,
+  h: 600,
   cards: {
     "ada-quill": { x: 140, y: 300 },
-    Reddit: { x: 140, y: 92 },
-    GitHub: { x: 430, y: 300 },
-    "Ada Quill": { x: 720, y: 190 },
-    adaquill: { x: 960, y: 84 },
-    "ada.quill@example.com": { x: 720, y: 420 },
-    ExampleShop: { x: 960, y: 500 },
+    Reddit: { x: 140, y: 96 },
+    GitHub: { x: 450, y: 300 },
+    "Ada Quill": { x: 770, y: 184 },
+    adaquill: { x: 1090, y: 84 },
+    "ada.quill@example.com": { x: 770, y: 430 },
+    ExampleShop: { x: 1090, y: 520 },
   } as Record<string, { x: number; y: number }>,
   links: [
     ["ada-quill", "Reddit"],

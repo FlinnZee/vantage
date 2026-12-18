@@ -1,78 +1,116 @@
 // The close: the logo's own geometry at the size of the section. Two joints and
 // two sightlines converge on the Download now button, the mint node. On
-// desktops the drawing starts askew and lines up as you scroll to it: the
-// vantage point.
+// desktops the plane starts turned away, the joints standing off it, and
+// squares up as you scroll to it: the lines visibly swing in to meet the button,
+// the vantage point. Each line passes behind the type as a whole, never through
+// it: it stops at the text block's edge and picks up again under it. On phones
+// the joints sit beside the button, under the text.
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { releaseSentence } from "../lib/release";
 import { smoothstep, useMedia, useReducedMotion } from "../lib/motion";
 import { useStore } from "../lib/store";
 import { REPO } from "../lib/links";
 import { DownloadButton } from "../ui/Button";
 
-interface Lines {
-  w: number;
-  h: number;
-  l: [number, number, number, number];
-  r: [number, number, number, number];
+interface Box {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
 }
+
+/** Where along a to b (0 to 1) the segment is inside the box, or null when it misses it (Liang-Barsky). */
+function inside(ax: number, ay: number, bx: number, by: number, box: Box): [number, number] | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const edges: [number, number][] = [
+    [-dx, ax - box.l],
+    [dx, box.r - ax],
+    [-dy, ay - box.t],
+    [dy, box.b - ay],
+  ];
+  for (const [p, q] of edges) {
+    if (p === 0) {
+      if (q < 0) return null;
+      continue;
+    }
+    const t = q / p;
+    if (p < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
+/** A sightline from a to b as path data, with the stretch behind the text left out. */
+function sightline(ax: number, ay: number, bx: number, by: number, text: Box | null): string {
+  const at = (t: number) => `${(ax + (bx - ax) * t).toFixed(1)} ${(ay + (by - ay) * t).toFixed(1)}`;
+  const hit = text ? inside(ax, ay, bx, by, text) : null;
+  if (!hit) return `M${at(0)} L${at(1)}`;
+  const [t0, t1] = hit;
+  return `${t0 > 0.001 ? `M${at(0)} L${at(t0)} ` : ""}${t1 < 0.999 ? `M${at(t1)} L${at(1)}` : ""}`;
+}
+
+/** The room the sightlines keep around the type. */
+const CLEAR = 18;
 
 export function Closing() {
   const section = useRef<HTMLElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const plane = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLDivElement>(null);
   const jl = useRef<HTMLSpanElement>(null);
   const jr = useRef<HTMLSpanElement>(null);
-  const [lines, setLines] = useState<Lines | null>(null);
+  const words = useRef<HTMLDivElement>(null);
+  const left = useRef<SVGPathElement>(null);
+  const right = useRef<SVGPathElement>(null);
+  const [ready, setReady] = useState(false);
   const release = useStore((s) => s.release);
   const desktop = useMedia("(min-width: 1024px)");
   const reduced = useReducedMotion();
   const scrub = desktop && !reduced;
 
-  // sightlines from the joints to the top corners of the button, measured in the flat plane
+  // The sightlines are drawn on the screen, from where each joint is drawn to the
+  // button's top corners, so they stay joined to both while the plane turns.
+  const draw = useRef(() => {});
   useLayoutEffect(() => {
-    const root = plane.current;
-    if (!root) return;
-    const measure = () => {
+    draw.current = () => {
+      const st = stage.current;
       const b = button.current;
-      const a = jl.current;
-      const c = jr.current;
-      if (!b || !a || !c) return;
-      const at = (el: HTMLElement) => {
-        let x = 0;
-        let y = 0;
-        let n: HTMLElement | null = el;
-        while (n && n !== root) {
-          x += n.offsetLeft;
-          y += n.offsetTop;
-          n = n.offsetParent as HTMLElement | null;
-        }
-        return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+      if (!st || !b || !jl.current || !jr.current || !left.current || !right.current) return;
+      const o = st.getBoundingClientRect();
+      const mid = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return [r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top];
       };
-      const B = at(b);
-      const A = at(a);
-      const C = at(c);
-      setLines({
-        w: root.offsetWidth,
-        h: root.offsetHeight,
-        l: [A.x + A.w / 2, A.y + A.h / 2, B.x + 4, B.y + 4],
-        r: [C.x + C.w / 2, C.y + C.h / 2, B.x + B.w - 4, B.y + 4],
-      });
+      const B = b.getBoundingClientRect();
+      const [ax, ay] = mid(jl.current);
+      const [cx, cy] = mid(jr.current);
+      // the headline and the lead as one block, with a margin around them
+      const w = words.current?.getBoundingClientRect();
+      const text = w ? { l: w.left - o.left - CLEAR, t: w.top - o.top - CLEAR, r: w.right - o.left + CLEAR, b: w.bottom - o.top + CLEAR } : null;
+      left.current.setAttribute("d", sightline(ax, ay, B.left - o.left + 5, B.top - o.top + 5, text));
+      right.current.setAttribute("d", sightline(cx, cy, B.right - o.left - 5, B.top - o.top + 5, text));
     };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(root);
-    void document.fonts.ready.then(measure);
+    draw.current();
+    setReady(true);
+    const ro = new ResizeObserver(() => draw.current());
+    if (stage.current) ro.observe(stage.current);
+    void document.fonts.ready.then(() => draw.current());
     return () => ro.disconnect();
   }, []);
 
-  // the plane lines up as the section rises into view
+  // the plane squares up as the section rises into view
   useEffect(() => {
     const el = section.current;
     const pl = plane.current;
     if (!el || !pl) return;
     if (!scrub) {
       pl.style.setProperty("--p", "1");
+      draw.current();
       return;
     }
     let raf = 0;
@@ -80,9 +118,9 @@ export function Closing() {
       raf = 0;
       const top = el.getBoundingClientRect().top;
       const vh = window.innerHeight;
-      const p = Math.min(1, Math.max(0, (vh - top) / (vh * 0.65)));
+      const p = Math.min(1, Math.max(0, (vh - top) / (vh * 0.8)));
       pl.style.setProperty("--p", smoothstep(0, 1, p).toFixed(4));
-      pl.style.setProperty("--draw", smoothstep(0.85, 1, p).toFixed(4));
+      draw.current();
     };
     const on = () => {
       if (!raf) raf = requestAnimationFrame(update);
@@ -95,27 +133,26 @@ export function Closing() {
       window.removeEventListener("scroll", on);
       window.removeEventListener("resize", on);
       pl.style.removeProperty("--p");
-      pl.style.removeProperty("--draw");
     };
   }, [scrub]);
 
   return (
     <section className="sec closing" id="download" aria-labelledby="download-title" ref={section}>
       <div className="wrap closing-in">
-        <div className="vp">
-          <div className="vp-plane" ref={plane} data-scrub={scrub || undefined} style={{ "--draw": scrub ? 0 : 1 } as CSSProperties}>
-            {lines && (
-              <svg className="vp-lines" width={lines.w} height={lines.h} aria-hidden>
-                <line x1={lines.l[0]} y1={lines.l[1]} x2={lines.l[2]} y2={lines.l[3]} pathLength={1} />
-                <line x1={lines.r[0]} y1={lines.r[1]} x2={lines.r[2]} y2={lines.r[3]} pathLength={1} />
-              </svg>
-            )}
+        <div className="vp" ref={stage}>
+          <svg className="vp-lines" data-ready={ready || undefined} aria-hidden>
+            <path ref={left} />
+            <path ref={right} />
+          </svg>
+          <div className="vp-plane" ref={plane} data-scrub={scrub || undefined}>
             <span className="vp-joint vp-joint-l" ref={jl} aria-hidden />
             <span className="vp-joint vp-joint-r" ref={jr} aria-hidden />
-            <h2 className="closing-h" id="download-title">
-              Start with one thing you know.
-            </h2>
-            <p className="lead closing-lead">Vantage 2.0 for Windows 10 and 11. Free and open source, with nothing to sign up for.</p>
+            <div className="closing-words" ref={words}>
+              <h2 className="closing-h" id="download-title">
+                Start with one thing you know.
+              </h2>
+              <p className="lead closing-lead">Vantage for Windows 10 and 11. Free and open source, with nothing to sign up for.</p>
+            </div>
             <div className="vp-node" ref={button}>
               <DownloadButton size="xl" />
             </div>
@@ -124,7 +161,8 @@ export function Closing() {
             </a>
             <p className="small closing-small">
               Download now opens the release page on GitHub, where the installer and the <span className="ident">.msi</span> are attached.
-              <span className="closing-release">{release ? ` ${releaseSentence(release)}` : ""}</span>
+              {/* its own line, reserved whether or not GitHub answers, so nothing below it moves */}
+              <span className="closing-release">{release ? releaseSentence(release) : ""}</span>
             </p>
           </div>
         </div>

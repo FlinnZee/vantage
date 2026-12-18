@@ -32,7 +32,8 @@ export const STEPS: { title: string; body: ReactNode }[] = [
     body: (
       <>
         Every lookup, and every profile picture, goes out through the proxy you set: http, https, socks5 or socks5h. For Tor, use <Ident>socks5h://127.0.0.1:9050</Ident>, or 9150
-        with Tor Browser. Requests are HTTPS only, follow at most three redirects, and never reach private or local addresses.
+        with Tor Browser. Web requests are HTTPS only, follow at most three redirects, and never reach private or local addresses. With no proxy, DNS lookups use your
+        system's resolver; with one, they go over HTTPS through it.
       </>
     ),
   },
@@ -64,7 +65,7 @@ export const LABELS = {
   ),
   online: () => (
     <>
-      <b>18 online sources.</b> HTTPS only.
+      <b>18 online sources.</b> Web requests over HTTPS only.
     </>
   ),
   boundary: () => <span className="arch-computer">This computer</span>,

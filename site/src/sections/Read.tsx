@@ -4,8 +4,7 @@
 
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Confidence, Severity } from "@app/engine/types";
-import { CONFIDENCE_META } from "@app/lib/entity";
-import { FINDINGS_BY_SEVERITY, entity } from "../data/demo";
+import { FINDINGS_BY_SEVERITY, entity, methodSentence, sourceName } from "../data/demo";
 import { READ_FIGURE } from "../data/layouts";
 import sites from "../data/sites.json";
 import { ConfidenceBadge } from "../ui/Badge";
@@ -15,6 +14,7 @@ import { Joint } from "../ui/Joint";
 import { SevPill } from "../ui/SevPill";
 import { TypeTile } from "../ui/Tile";
 import { Annotation } from "../ui/Annotation";
+import { CONFIDENCE_META } from "../data/types";
 
 const ACCOUNTS = ["GitHub", "Mastodon", "Reddit", "Keybase", "Codeberg", "Chess.com", "Strava"].filter((l) => entity(l).source === "Username footprint").length;
 const breach = entity("ExampleShop").findings![0];
@@ -39,7 +39,7 @@ const NOTES: Note[] = [
     card: "ada-quill",
     part: "bottom",
     dir: "down",
-    box: { x: 30, y: 380, w: 230 },
+    box: { x: 24, y: 384, w: 240 },
     title: "What you typed.",
     text: "Vantage read its shape as a username before anything was sent.",
   },
@@ -48,9 +48,9 @@ const NOTES: Note[] = [
     card: "GitHub",
     part: "joint",
     dir: "up",
-    box: { x: 196, y: 166, w: 230 },
+    box: { x: 214, y: 168, w: 230 },
     mark: <Joint state="done" />,
-    title: "A source answered here.",
+    title: "A link, drawn when a source answered.",
     text: `Username footprint looked for ada-quill on ${sites.length} sites and found ${ACCOUNTS} accounts.`,
   },
   {
@@ -58,9 +58,9 @@ const NOTES: Note[] = [
     card: "Reddit",
     part: "badge",
     dir: "right",
-    box: { x: 300, y: 52, w: 230 },
+    box: { x: 300, y: 56, w: 230 },
     mark: <ConfidenceBadge value="likely" compact />,
-    title: `${entity("Reddit").method}.`,
+    title: methodSentence(entity("Reddit").method!),
     text: "Something is there, but nothing yet ties it to the same person.",
   },
   {
@@ -68,9 +68,9 @@ const NOTES: Note[] = [
     card: "GitHub",
     part: "badge-bottom",
     dir: "down",
-    box: { x: 356, y: 384, w: 230 },
+    box: { x: 366, y: 390, w: 230 },
     mark: <ConfidenceBadge value="confirmed" compact />,
-    title: `${entity("GitHub").method}.`,
+    title: methodSentence(entity("GitHub").method!),
     text: CONFIDENCE_META.confirmed.explain,
   },
   {
@@ -78,9 +78,9 @@ const NOTES: Note[] = [
     card: "adaquill",
     part: "lead",
     dir: "elbow",
-    box: { x: 868, y: 168, w: 232 },
+    box: { x: 1000, y: 164, w: 232 },
     mark: <ConfidenceBadge value="unverified" compact />,
-    title: `${entity("adaquill").method}.`,
+    title: methodSentence(entity("adaquill").method!),
     text: "A guess to check, not a result. The square on its edge is a lead nobody has followed yet: in the app, click it or press E.",
   },
   {
@@ -88,10 +88,10 @@ const NOTES: Note[] = [
     card: "ExampleShop",
     part: "finding",
     dir: "left",
-    box: { x: 586, y: 496, w: 238 },
+    box: { x: 650, y: 504, w: 238 },
     mark: <SevPill value={breach.severity} />,
     title: `${breach.label} ${breach.value}.`,
-    text: `Reported by ${breach.source}, which names the breach and the kinds of data in it, never the data.`,
+    text: `Reported by ${sourceName(breach.source)}, which names the breach and the kinds of data in it, never the data.`,
   },
 ];
 
@@ -123,6 +123,16 @@ function wireBetween(a: Rect, b: Rect, gap = 6) {
   return { x1, y1, x2, y2, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
 }
 
+/** Development check: every wire shows at least 48px, and its joint sits on it, clear of every card. */
+function checkWires(wires: ReturnType<typeof wireBetween>[], cards: Rect[]): void {
+  wires.forEach((w, i) => {
+    const [a, b] = READ_FIGURE.links[i];
+    const length = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+    const inside = cards.some((c) => w.mx > c.x - 4 && w.mx < c.x + c.w + 4 && w.my > c.y - 4 && w.my < c.y + c.h + 4);
+    if (length < 48 || inside) console.warn(`Read figure: the wire ${a} to ${b} is ${Math.round(length)}px${inside ? " and its joint is under a card" : ""}.`);
+  });
+}
+
 interface Geometry {
   wires: ReturnType<typeof wireBetween>[];
   leaders: { id: string; points: [number, number][]; tick: [number, number, number, number] }[];
@@ -151,6 +161,7 @@ function SpatialFigure() {
       };
       const rects = new Map([...cards.current].map(([label, el]) => [label, rel(el)]));
       const wires = READ_FIGURE.links.map(([a, b]) => wireBetween(rects.get(a)!, rects.get(b)!));
+      if (import.meta.env.DEV) checkWires(wires, [...rects.values()]);
       const joint = wires[READ_FIGURE.links.findIndex(([a, b]) => a === "ada-quill" && b === "GitHub")];
       const leaders = NOTES.map((n) => {
         const card = rects.get(n.card)!;
@@ -350,7 +361,7 @@ function Legend() {
                 <rect x="25" y="3" width="6" height="6" rx="1.5" />
               </svg>
             </Specimen>
-            <span>A link, and the source that made it.</span>
+            <span>A link. In the app, hover it to see how the two are related.</span>
           </li>
           <li>
             <Specimen>
@@ -383,7 +394,7 @@ function Legend() {
           </li>
         </ul>
       </div>
-      <Figure name="findings" width="320px" className="legend-fig" />
+      <Figure name="findings" width="min(380px, 100vw - 40px)" className="legend-fig" />
     </div>
   );
 }

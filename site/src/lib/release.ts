@@ -1,7 +1,8 @@
 // The latest release, read from GitHub after the page is idle. This is the
-// page's only outside request. Anything other than a clean answer (404 before
-// the first release, 403 when rate-limited, a timeout, a 1.x release) leaves
-// the release lines empty; the Download now links never depend on it.
+// page's only outside request: releases/latest, the same release the Download
+// now links open. Anything other than a clean answer (404 with no release out,
+// 403 when rate-limited, a timeout, a 1.x release) leaves the release lines
+// empty; the Download now links never depend on it.
 
 import { setState, type Release } from "./store";
 

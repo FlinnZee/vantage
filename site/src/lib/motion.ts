@@ -40,17 +40,18 @@ export function useMedia(query: string): boolean {
 }
 
 /** True while at least `ratio` of the element is on screen. */
-export function useInView(ref: RefObject<Element | null>, ratio: number): boolean {
+export function useInView(ref: RefObject<Element | null>, ratio: number, rootMargin = "0px"): boolean {
   const [inView, setInView] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting && e.intersectionRatio >= ratio), {
       threshold: [0, ratio, 1],
+      rootMargin,
     });
     io.observe(el);
     return () => io.disconnect();
-  }, [ref, ratio]);
+  }, [ref, ratio, rootMargin]);
   return inView;
 }
 

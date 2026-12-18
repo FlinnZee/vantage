@@ -2,9 +2,22 @@
 // board, the Read figure and the sample report all draw from it.
 
 import { buildDemoCase } from "@app/demo/demoCase";
-import type { Entity } from "@app/engine/types";
+import type { CaseDoc, Entity } from "@app/engine/types";
 
-export const DEMO = buildDemoCase("site-demo");
+/**
+ * Every address in the demo case is on a reserved .example domain except the
+ * GitHub account, which points at github.com: a username someone may really
+ * hold. The page, and the report it hands out, move it to github.example.
+ */
+function onlyReservedAddresses(doc: CaseDoc): CaseDoc {
+  const move = (v: string | undefined) => v?.replace(/^https:\/\/github\.com\//, "https://github.example/");
+  const entities = Object.fromEntries(
+    Object.entries(doc.entities).map(([id, e]) => [id, { ...e, value: move(e.value) ?? e.value, url: move(e.url) }]),
+  );
+  return { ...doc, entities };
+}
+
+export const DEMO = onlyReservedAddresses(buildDemoCase("site-demo"));
 export const ENTITIES: Entity[] = Object.values(DEMO.entities);
 
 const byLabel = new Map(ENTITIES.map((e) => [e.label, e]));

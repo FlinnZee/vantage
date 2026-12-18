@@ -1,18 +1,34 @@
 // The readout along the bottom of the hero, like the app's run strip: the
 // result count, one joint per source that answered, and what is going on.
 
+import { useRef } from "react";
 import { cn } from "@app/lib/cn";
 import { FINDINGS, RESULTS } from "../data/demo";
 import { RUN_PHOTO, RUN_SOURCES } from "../data/script";
 import type { RunState } from "./run";
 
+/** The time between two changes under which the ones digit swaps instead of rolling. */
+const ROLL_GAP_MS = 200;
+
+/**
+ * Two digit columns, like the app's RollingNumber. A digit that changes rolls
+ * down into place; during the burst, when results land faster than a roll
+ * takes, the ones digit swaps outright and only the tens column rolls, so no
+ * frame shows a half-drawn or missing digit.
+ */
 function Rolling({ value, instant }: { value: number; instant: boolean }) {
   const digits = String(value).padStart(2, "0").split("");
+  const last = useRef({ value, at: 0, quick: true });
+  if (last.current.value !== value) {
+    const now = performance.now();
+    last.current = { value, at: now, quick: now - last.current.at < ROLL_GAP_MS };
+  }
+  const quick = last.current.quick;
   return (
     <span className={cn("roll", instant && "roll-still")} aria-hidden>
       {digits.map((d, i) => (
         <span key={i} className="roll-col">
-          <span key={d} className="roll-digit">
+          <span key={d} className={cn("roll-digit", quick && i === digits.length - 1 && "roll-swap")}>
             {d}
           </span>
         </span>
@@ -41,7 +57,8 @@ export function Strip({ s, replayable, onReplay }: Props) {
       ? photo === "idle"
         ? `${answered} of ${RUN_SOURCES.length} sources answered`
         : `${answered} of ${RUN_SOURCES.length} sources answered, and a photo`
-      : "Ready to replay";
+      : // before the first run, and while the demo input types
+        "The demo case that ships with Vantage";
 
   return (
     <div className="hs-in wrap" data-phase={s.phase}>
@@ -61,9 +78,16 @@ export function Strip({ s, replayable, onReplay }: Props) {
         </span>
       </div>
       <p className="sr-only">{SOURCES_SENTENCE}</p>
-      <div className="hs-status">{status}</div>
+      <div className="hs-status">
+        {/* the longest thing it will say sizes it, so the caption beside it never moves */}
+        <span className="hs-status-size" aria-hidden>
+          {FINAL}
+        </span>
+        <span>{status}</span>
+      </div>
       <p className="hs-caption small">
-        The demo case that ships with Vantage, replayed in your browser. Every name and address in it is made up.
+        The demo case that ships with Vantage, replayed in your browser at depth{"\u00a0"}3, with one name expanded by hand. Every name and
+        address is made up.
         <span className="hs-tap"> Tap a tile to see what it is and how it was found.</span>
       </p>
       {replayable && (

@@ -4,7 +4,6 @@
 
 import { forwardRef, useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import type { Entity } from "@app/engine/types";
-import { CONFIDENCE_META, SEVERITY_LABEL, TYPE_META, topSeverity } from "@app/lib/entity";
 import { cn } from "@app/lib/cn";
 import { LANDINGS } from "../data/script";
 import { LEADS, LINKS, entity, sourceName } from "../data/demo";
@@ -12,6 +11,7 @@ import type { Preset } from "../data/layouts";
 import { TypeTile } from "../ui/Tile";
 import { wireClear, type Box } from "./geometry";
 import type { RunState } from "./run";
+import { CONFIDENCE_META, SEVERITY_LABEL, topSeverity, typeInfo } from "../data/types";
 
 const SEV_HEX = { critical: "#ff6b62", high: "#ff9a57", medium: "#e9cd68", low: "#8fa3c0", info: "#7a7a7a" } as const;
 const FLIGHT = "cubic-bezier(.16,1,.3,1)";
@@ -32,8 +32,8 @@ function tintOf(e: Entity, s: RunState): keyof typeof SEV_HEX | null {
 
 /** "Reddit. Account. Likely. Method: profile URL answered 200. Found by Username footprint." */
 function describe(e: Entity): string {
-  if (e.seed) return `${e.label}. ${TYPE_META[e.type].one}. What you searched.`;
-  const parts = [`${e.label}.`, `${TYPE_META[e.type].one}.`];
+  if (e.seed) return `${e.label}. ${typeInfo(e.type).one}. What you searched.`;
+  const parts = [`${e.label}.`, `${typeInfo(e.type).one}.`];
   if (e.confidence) parts.push(`${CONFIDENCE_META[e.confidence].label}.`);
   if (e.method) parts.push(`Method: ${e.method}.`);
   if (e.source) parts.push(`Found by ${sourceName(e.source)}.`);

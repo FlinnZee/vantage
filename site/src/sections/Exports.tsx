@@ -4,7 +4,6 @@
 import { useState, type ReactNode } from "react";
 import { FileHtml } from "@phosphor-icons/react";
 import { Figure } from "../ui/Figure";
-import { Margin } from "./Margin";
 import { downloadSampleReport } from "./sampleReport";
 
 const FORMATS: { name: ReactNode; text: ReactNode }[] = [
@@ -37,11 +36,15 @@ export function Exports() {
   };
   return (
     <section className="sec" id="exports" aria-labelledby="exports-title">
-      <div className="wrap split">
-        <Margin id="exports" title="Take the case with you" lead="Hand someone a report that opens anywhere, or the case itself so they can keep working." />
-        <div className="split-inst ex">
-          <Figure name="report" width="min(100vw - 64px, 640px)" className="ex-fig" />
-          <div className="ex-side">
+      <div className="wrap ex">
+        <div className="ex-side">
+          <div className="sec-head">
+            <h2 className="h2" id="exports-title">
+              Take the case with you
+            </h2>
+            <p className="lead">Hand someone a report that opens anywhere, or the case itself so they can keep working.</p>
+          </div>
+          <div className="ex-body">
             <ul className="ex-list">
               {FORMATS.map((f, i) => (
                 <li key={i}>
@@ -57,6 +60,7 @@ export function Exports() {
             <p className="small ex-note">Built in your browser by the same exporter the app uses, from the demo case on this page.</p>
           </div>
         </div>
+        <Figure name="report" width="min(100vw - 40px, 900px)" className="ex-fig" />
       </div>
     </section>
   );

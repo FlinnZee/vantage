@@ -27,16 +27,44 @@
   descent-override: 24%;
   line-gap-override: 0%;
 }
+/* The display cut is far wider than any system face, so the headlines get a
+   stand-in of their own: Arial Bold blown up until each line breaks where Mona
+   Sans's will, at the wide cut (125%) and at the phone cut (110 to 112%). The
+   lines' height is set by line-height, so matching the breaks keeps the hero
+   from moving when the font arrives. */
+@font-face {
+  font-family: "Mona Sans Display Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("LiberationSans-Bold"), local("Helvetica Bold");
+  font-weight: 600 900;
+  font-stretch: 75% 116%;
+  size-adjust: 105.2%;
+  ascent-override: 103%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Mona Sans Display Fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("LiberationSans-Bold"), local("Helvetica Bold");
+  font-weight: 600 900;
+  font-stretch: 117% 125%;
+  size-adjust: 110.9%;
+  ascent-override: 98%;
+  descent-override: 29%;
+  line-gap-override: 0%;
+}
 
 :root {
   --ink-2b: #8c8c8c;
+  /* a step lighter than the app's, so an 11px Info pill on the page's ground passes AA */
+  --sev-info: #7e7e7e;
   --sans: "Mona Sans Variable", "Mona Sans Fallback", system-ui, sans-serif;
+  --display: "Mona Sans Variable", "Mona Sans Display Fallback", "Mona Sans Fallback", system-ui, sans-serif;
   --mono: "Martian Mono Variable", ui-monospace, monospace;
   --nav-h: 56px;
   --gut: 24px;
   --m: clamp(40px, 4vw, 64px);
   --max: 1360px;
-  --sec-pad: clamp(88px, 10vw, 160px);
+  --sec-pad: clamp(72px, 8vw, 128px);
 }
 @media (min-width: 2200px) {
   :root {
@@ -189,6 +217,11 @@ a {
 
 /* ---------------------------------------------------------------- type */
 
+.h1,
+.h2,
+.display {
+  font-family: var(--display);
+}
 .h1 {
   color: var(--ink);
   font-stretch: 125%;
@@ -536,10 +569,20 @@ a {
   position: absolute;
   inset-inline: 0;
   top: var(--nav-h);
-  background: rgba(14, 14, 14, 0.96);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  /* opaque, so nothing on the page shows through the open menu */
+  background: var(--ground);
   border-bottom: 1px solid var(--wire);
+}
+/* the page under an open menu steps back */
+.menu::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1px);
+  left: 0;
+  right: 0;
+  height: 100vh;
+  background: rgba(8, 8, 8, 0.72);
+  pointer-events: none;
 }
 .menu-in {
   display: flex;
@@ -589,11 +632,28 @@ a {
     font-size: 0;
   }
 }
+/* the narrowest phones, and 1280px windows zoomed to 400%: the nav still fits */
+@media (max-width: 359px) {
+  .nav-in {
+    gap: 8px;
+  }
+  .nav-end {
+    gap: 6px;
+  }
+  .btn-nav {
+    padding: 0 10px;
+  }
+  .btn-nav svg {
+    display: none;
+  }
+}
 
 /* ---------------------------------------------------------------- hero */
 
 .hero {
   position: relative;
+  /* the board's plane is drawn in perspective and may reach past the edge of the page */
+  overflow-x: clip;
   min-height: clamp(680px, calc(100svh - var(--nav-h)), 1000px);
   display: grid;
   grid-template-rows: 1fr auto;
@@ -668,6 +728,31 @@ a {
 .hero-strip {
   min-height: 64px;
   border-top: 1px solid var(--wire);
+}
+/* short laptop screens (1280x720, 1366x768, 1440x800): the hero, readout strip
+   included, fits the first screen, so the run's count and status are seen */
+@media (min-width: 1200px) and (max-height: 820px) {
+  .hero {
+    min-height: max(560px, calc(100svh - var(--nav-h)));
+  }
+  .hero-copy {
+    padding-top: clamp(32px, 8vh, 64px);
+    padding-bottom: 24px;
+  }
+  .hero-copy .h1 {
+    font-size: min(clamp(36px, calc(3.2vw + 20px), 76px), 7.6vh);
+  }
+  .hero-lead {
+    margin-top: 20px;
+    font-size: 16px;
+    line-height: 25px;
+  }
+  .hero-actions {
+    margin-top: 24px;
+  }
+  .hero-spec {
+    margin-top: 16px;
+  }
 }
 /* small laptops and landscape tablets: the headline beside the lead, and the
    board at full size right under them, so the run plays in the first screen */
@@ -821,5 +906,29 @@ a {
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* ---------------------------------------------------------------- touch targets
+   On touch screens every control answers a 44px-tall press, without changing
+   how it looks: the press area reaches above and below the control (not to the
+   sides, where a neighbour may sit). */
+@media (pointer: coarse) {
+  .seg-opt::before,
+  .tbtn::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 44px;
+    min-height: 100%;
+    translate: 0 -50%;
+  }
+  .tbtn {
+    position: relative;
+  }
+  .foot-links a {
+    min-height: 44px;
   }
 }

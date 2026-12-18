@@ -35,9 +35,29 @@ export function RouteToggle() {
   );
 }
 
+/**
+ * The four steps. Beside the 3D stage (live) the titles form a list and the
+ * active step's body shows in one slot under it, as tall as the tallest body,
+ * so nothing moves as the steps change; the flat drawing shows every body.
+ */
 export function Steps({ active, onPick }: { active?: number; onPick?: (k: number) => void }) {
+  const list = useRef<HTMLOListElement>(null);
+  const live = active != null;
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!live || !el) return;
+    const fit = () => {
+      const tallest = Math.max(0, ...[...el.querySelectorAll<HTMLElement>(".step-body")].map((b) => b.offsetHeight));
+      el.style.setProperty("--slot", `${tallest}px`);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    void document.fonts.ready.then(fit);
+    return () => ro.disconnect();
+  }, [live]);
   return (
-    <ol className="steps" data-live={active != null || undefined}>
+    <ol className="steps" data-live={live || undefined} ref={list}>
       {STEPS.map((s, k) => {
         const on = active == null || active === k;
         return (
@@ -69,7 +89,10 @@ export function ArchStage({ onFail }: { onFail: () => void }) {
   const shown = useRef(0);
   const vel = useRef([0]);
   const raf = useRef(0);
-  const [near, setNear] = useState(false);
+  // 0 while the section is far away; otherwise which visit this is. Each visit gets
+  // a fresh canvas: the last one's context was released when the scene was dropped.
+  const [live, setLive] = useState(0);
+  const visits = useRef(0);
   const [active, setActive] = useState(0);
   const route = useStore((s) => s.route);
 
@@ -77,8 +100,23 @@ export function ArchStage({ onFail }: { onFail: () => void }) {
   useEffect(() => {
     const el = outer.current;
     if (!el) return;
-    const load = new IntersectionObserver(([e]) => e.isIntersecting && setNear(true), { rootMargin: "150% 0px" });
-    const drop = new IntersectionObserver(([e]) => !e.isIntersecting && setNear(false), { rootMargin: "300% 0px" });
+    let on = false;
+    const load = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting || on) return;
+        on = true;
+        setLive(++visits.current);
+      },
+      { rootMargin: "150% 0px" },
+    );
+    const drop = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting || !on) return;
+        on = false;
+        setLive(0);
+      },
+      { rootMargin: "300% 0px" },
+    );
     load.observe(el);
     drop.observe(el);
     return () => {
@@ -95,6 +133,8 @@ export function ArchStage({ onFail }: { onFail: () => void }) {
       el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
       el.toggleAttribute("data-on", p.on);
       el.dataset.place = p.place;
+      if (p.align) el.dataset.align = p.align;
+      else delete el.dataset.align;
     }
   }, []);
 
@@ -141,7 +181,7 @@ export function ArchStage({ onFail }: { onFail: () => void }) {
 
   useEffect(() => {
     const c = canvas.current;
-    if (!near || !c) return;
+    if (!live || !c) return;
     let dead = false;
     let local: ArchHandle | null = null;
     const lost = (e: Event) => {
@@ -167,7 +207,7 @@ export function ArchStage({ onFail }: { onFail: () => void }) {
       local?.dispose();
       handle.current = null;
     };
-  }, [near, onFail, placeLabels]);
+  }, [live, onFail, placeLabels]);
 
   useEffect(() => {
     handle.current?.setRoute(route, false);
@@ -195,11 +235,12 @@ export function ArchStage({ onFail }: { onFail: () => void }) {
             <RouteToggle />
           </div>
           <div className="arch-view">
-            <canvas ref={canvas} className="arch-canvas" aria-hidden />
+            <canvas key={live || "far"} ref={canvas} className="arch-canvas" aria-hidden />
             <div className="arch-labels" aria-hidden>
               {LABEL_IDS.map((id) => (
                 <div
                   key={id}
+                  data-id={id}
                   className={cn("arch-label", id === "boundary" && "arch-label-plain")}
                   ref={(el) => {
                     if (el) labels.current.set(id, el);

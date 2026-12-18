@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { HeroBoard } from "./hero/HeroBoard";
 import { releaseSentence, startReleaseLookup } from "./lib/release";
 import { getState, subscribe } from "./lib/store";
-import { BUILD_FROM_SOURCE } from "./lib/links";
+import { INSTALL_LINUX, INSTALL_MACOS } from "./lib/links";
 
 const $ = <T extends Element>(sel: string) => document.querySelector<T>(sel);
 
@@ -29,6 +29,10 @@ menu.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !menu.hidden) setMenu(false, true);
 });
+// a tap on the page outside the open menu closes it
+document.addEventListener("pointerdown", (e) => {
+  if (!menu.hidden && !(e.target as Element).closest("#nav")) setMenu(false);
+});
 window.matchMedia("(min-width: 1024px)").addEventListener("change", (e) => e.matches && setMenu(false));
 
 /** The link for the section in the middle of the screen turns ink. */
@@ -38,7 +42,10 @@ function watchSections() {
     (entries) => {
       for (const e of entries) {
         const link = links.find((l) => l.dataset.section === e.target.id);
-        if (link) link.toggleAttribute("aria-current", e.isIntersecting);
+        // an empty aria-current reads as false: name what the link is
+        if (!link) continue;
+        if (e.isIntersecting) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
       }
     },
     { rootMargin: "-45% 0px -54% 0px" },
@@ -55,11 +62,11 @@ const slot = $<HTMLElement>("#hero-slot")!;
 const ua = navigator.userAgent;
 const buildsFromSource = /Macintosh|Mac OS X|Linux|X11/.test(ua) && !/Android|iPhone|iPad|CrOS/.test(ua);
 if (buildsFromSource) {
-  // a Windows installer means little here: say how to get it instead
+  // a Windows installer means little here: say how to get it instead, with the guide for this system
   slot.append("On macOS or Linux, you can ");
   const a = document.createElement("a");
   a.className = "link";
-  a.href = BUILD_FROM_SOURCE;
+  a.href = /Macintosh|Mac OS X/.test(ua) ? INSTALL_MACOS : INSTALL_LINUX;
   a.target = "_blank";
   a.rel = "noopener";
   a.textContent = "build it from source";
@@ -82,7 +89,20 @@ function sectionsReady() {
   target?.scrollIntoView({ block: "start" });
 }
 
-// everything below the hero is its own chunk, fetched at once, so the hero never waits on it
-void import("./sections/App").then(({ App }) => createRoot($("#app")!).render(createElement(App, { onReady: sectionsReady })));
+// Everything below the hero is its own chunk, fetched once the first screen has
+// settled so it never competes with it. A link straight to a section, or a click
+// on one, fetches it at once.
+let sections: Promise<void> | null = null;
+function loadSections(): void {
+  sections ??= import("./sections/App").then(({ App }) => createRoot($("#app")!).render(createElement(App, { onReady: sectionsReady })));
+}
+if (location.hash.length > 1) loadSections();
+else {
+  if ("requestIdleCallback" in window) window.requestIdleCallback(loadSections, { timeout: 1500 });
+  else globalThis.setTimeout(loadSections, 600);
+  document.addEventListener("click", (e) => (e.target as Element).closest?.('a[href^="#"]') && loadSections(), { capture: true });
+  window.addEventListener("scroll", loadSections, { once: true, passive: true });
+  window.addEventListener("hashchange", loadSections, { once: true });
+}
 
 startReleaseLookup();

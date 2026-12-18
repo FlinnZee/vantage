@@ -1,7 +1,7 @@
 // Ported from src/ui/entity-bits.tsx (SeverityPill).
 
 import type { Severity } from "@app/engine/types";
-import { SEVERITY_LABEL } from "@app/lib/entity";
+import { SEVERITY_LABEL } from "../data/types";
 
 export function SevPill({ value }: { value: Severity }) {
   return (

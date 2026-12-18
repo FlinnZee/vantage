@@ -30,6 +30,7 @@ export function HeroBoard({ strip }: { strip: HTMLElement | null }) {
   const fine = useMedia("(pointer: fine)");
   const reduced = useReducedMotion();
   const p = phone ? MOBILE : DESKTOP;
+  const seed = p.tiles["ada-quill"];
   const [startFinal] = useState(startsFinished);
   const { state: s, play, finish: end, reset, isPlaying } = useRun(startFinal);
   // set while the run waits for the fonts; jumping to the end cancels it
@@ -61,6 +62,11 @@ export function HeroBoard({ strip }: { strip: HTMLElement | null }) {
   }, []);
   const cap = phone || wide ? 1.3 : 1;
   const scale = box.w ? Math.min(box.w / p.w, box.h / p.h, cap) : 0;
+  // the chip sits on the board's corner but outside the scaled stage, so it keeps its size
+  const chip = {
+    left: Math.round(box.w / 2 - (p.w / 2 - p.chip.x) * scale),
+    top: Math.round(box.h / 2 - (p.h / 2 - p.chip.y) * scale),
+  };
 
   // play once the board is well in view and the fonts are in; jump to the end if it leaves
   const played = useRef(startFinal);
@@ -215,9 +221,9 @@ export function HeroBoard({ strip }: { strip: HTMLElement | null }) {
     <div className={cn("hb", fading && "hb-fading")} ref={zone} data-phase={s.phase} data-instant={s.instant || undefined} data-preset={p.name}>
       {scale > 0 && (
         <div className="hb-stage" style={{ width: p.w, height: p.h, "--s": scale, "--label": `${p.labelSize}px` } as CSSProperties}>
-          <span className="hb-chip">Demo case</span>
           <div className="hb-cam">
             <div className="hb-plane" ref={plane}>
+              <span className="hb-pool" style={{ left: seed.x, top: seed.y, "--seed": `${p.seedTile}px` } as CSSProperties} aria-hidden />
               {!done && <Hub p={p} s={s} tilt={fine && !reduced && (s.phase === "idle" || s.phase === "typing")} />}
               <div
                 className="hb-group"
@@ -231,6 +237,11 @@ export function HeroBoard({ strip }: { strip: HTMLElement | null }) {
           </div>
           <Probe p={p} s={s} onFocusDuringRun={finish} onSee={see} />
         </div>
+      )}
+      {scale > 0 && (
+        <span className="hb-chip" style={chip}>
+          Demo case
+        </span>
       )}
       {shown && shownTile && zone.current && (
         <TileCard e={entity(shown)} tile={shownTile} host={zone.current} showFindings={shown !== "quill.example" || s.quill} />

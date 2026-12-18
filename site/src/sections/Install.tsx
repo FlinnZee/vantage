@@ -1,12 +1,52 @@
 // Install on Windows: four steps, the only numbered list on the page. The
 // release card fills in from GitHub when the latest release answers.
 
-import { useStore } from "../lib/store";
-import { BUILD_FROM_SOURCE } from "../lib/links";
+import { useStore, type Release } from "../lib/store";
+import { BUILD_FROM_SOURCE, INSTALL_GUIDE } from "../lib/links";
+import { APP_VERSION } from "@app/version";
 import { DownloadButton, OutLink } from "../ui/Button";
 import { Figure } from "../ui/Figure";
 import { Margin } from "./Margin";
 import { SmartScreen } from "./SmartScreen";
+
+/**
+ * What the release card is laid out with, unseen, until GitHub answers (and for
+ * good if it never does), so the card's height is kept and nothing below it moves.
+ */
+const PLACEHOLDER: Release = {
+  version: APP_VERSION,
+  published: "30 September 2026",
+  exe: { name: `Vantage_${APP_VERSION}_x64-setup.exe`, size: "25.7 MB" },
+  msi: `Vantage_${APP_VERSION}_x64_en-US.msi`,
+};
+
+function ReleaseCard({ release }: { release: Release | null }) {
+  const r = release ?? PLACEHOLDER;
+  const exe = release ? release.exe : PLACEHOLDER.exe;
+  const msi = release ? release.msi : PLACEHOLDER.msi;
+  return (
+    <dl className="release" data-placeholder={!release || undefined} aria-hidden={!release || undefined}>
+      <div>
+        <dt>Version</dt>
+        <dd>{r.version}</dd>
+      </div>
+      <div>
+        <dt>Published</dt>
+        <dd>{r.published}</dd>
+      </div>
+      <div data-placeholder={!exe || undefined}>
+        <dt>Installer</dt>
+        <dd>
+          <span className="ident">{(exe ?? PLACEHOLDER.exe!).name}</span>, {(exe ?? PLACEHOLDER.exe!).size}
+        </dd>
+      </div>
+      <div data-placeholder={!msi || undefined}>
+        <dt>For managed installs</dt>
+        <dd className="ident">{msi ?? PLACEHOLDER.msi}</dd>
+      </div>
+    </dl>
+  );
+}
 
 export function Install() {
   const release = useStore((s) => s.release);
@@ -18,7 +58,8 @@ export function Install() {
           <div className="margin-notes">
             <h3 className="h3">On macOS or Linux</h3>
             <p className="body">
-              There is no installer for them. You can build Vantage from source with Node 22, Rust and Python 3.12. <OutLink href={BUILD_FROM_SOURCE}>Read the build steps</OutLink>
+              There is no installer for them. You can build Vantage from source with Node 22, Rust and Python 3.12, and install what you built.{" "}
+              <OutLink href={INSTALL_GUIDE}>Follow the step-by-step guide</OutLink>
             </p>
             <h3 className="h3">Updates</h3>
             <p className="body">Vantage compares its version with the latest GitHub release and links you to it. It never installs anything by itself.</p>
@@ -32,44 +73,12 @@ export function Install() {
             <div className="install-body">
               <h3 className="h3">Download the installer.</h3>
               <p className="body">
-                Download now opens the release page on GitHub. Under Assets, take{" "}
-                {exe ? (
-                  <span className="ident">{exe}</span>
-                ) : (
-                  <>
-                    the file that ends in <span className="ident">-setup.exe</span>
-                  </>
-                )}
-                . The <span className="ident">.msi</span> is there for managed installs.
+                Download now opens the release page on GitHub. Under Assets, take the file that ends in <span className="ident">-setup.exe</span>. The{" "}
+                <span className="ident">.msi</span> is there for managed installs.
               </p>
               <DownloadButton className="install-btn" />
               <div className="release-slot">
-                {release && (
-                  <dl className="release">
-                    <div>
-                      <dt>Version</dt>
-                      <dd>{release.version}</dd>
-                    </div>
-                    <div>
-                      <dt>Published</dt>
-                      <dd>{release.published}</dd>
-                    </div>
-                    {release.exe && (
-                      <div>
-                        <dt>Installer</dt>
-                        <dd>
-                          <span className="ident">{release.exe.name}</span>, {release.exe.size}
-                        </dd>
-                      </div>
-                    )}
-                    {release.msi && (
-                      <div>
-                        <dt>For managed installs</dt>
-                        <dd className="ident">{release.msi}</dd>
-                      </div>
-                    )}
-                  </dl>
-                )}
+                <ReleaseCard release={release} />
               </div>
             </div>
           </li>
@@ -83,7 +92,7 @@ export function Install() {
                 The installer is not code-signed, so Windows may say the publisher is unknown. If you would rather not run an unsigned installer,{" "}
                 <OutLink href={BUILD_FROM_SOURCE}>build it from source</OutLink> instead.
               </p>
-              <SmartScreen exe={exe ?? "Vantage_x64-setup.exe"} />
+              <SmartScreen exe={exe ?? `Vantage_${APP_VERSION}_x64-setup.exe`} />
             </div>
           </li>
           <li className="install-step">
@@ -92,7 +101,7 @@ export function Install() {
             </span>
             <div className="install-body">
               <h3 className="h3">Run it.</h3>
-              <p className="body">It installs like any Windows app. Installing over 1.x upgrades it in place and keeps your settings and saved cases.</p>
+              <p className="body">It installs like any Windows app, and over 1.x it upgrades in place. Later versions install over this one and keep your settings and saved cases.</p>
             </div>
           </li>
           <li className="install-step">

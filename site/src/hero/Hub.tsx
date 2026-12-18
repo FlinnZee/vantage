@@ -4,12 +4,12 @@
 
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { At, MagnifyingGlass } from "@phosphor-icons/react";
-import { TYPE_META } from "@app/lib/entity";
 import { INPUT_TYPES } from "../data/sources";
 import type { Preset } from "../data/layouts";
 import { TypeTile } from "../ui/Tile";
 import { wire } from "./geometry";
 import type { RunState } from "./run";
+import { typeInfo } from "../data/types";
 
 interface Props {
   p: Preset;
@@ -154,7 +154,7 @@ export function Hub({ p, s, tilt }: Props) {
             }
           >
             <TypeTile type={type} size={hub.tile} state={on ? "selected" : s.lit ? "muted" : "idle"} className="tt-bevel hb-hubface" />
-            <span className="hb-hublabel">{TYPE_META[type].one}</span>
+            <span className="hb-hublabel">{typeInfo(type).one}</span>
           </div>
         );
       })}

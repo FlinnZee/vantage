@@ -3,12 +3,12 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Entity } from "@app/engine/types";
-import { TYPE_META } from "@app/lib/entity";
 import { cn } from "@app/lib/cn";
 import { LEADS, methodLine, sourceName } from "../data/demo";
 import { ConfidenceBadge } from "../ui/Badge";
 import { SevPill } from "../ui/SevPill";
 import { TypeTile } from "../ui/Tile";
+import { typeInfo } from "../data/types";
 
 const IDENT = new Set(["email", "username", "domain", "ip"]);
 
@@ -59,7 +59,7 @@ export function TileCard({ e, tile, host, showFindings }: Props) {
     >
       <div className="hb-card-head">
         <TypeTile type={e.type} size={24} state={e.seed ? "seed" : "idle"} />
-        <span className="hb-card-kind">{TYPE_META[e.type].one}</span>
+        <span className="hb-card-kind">{typeInfo(e.type).one}</span>
         {!e.seed && <ConfidenceBadge value={e.confidence} compact />}
       </div>
       <div className={cn("hb-card-label", IDENT.has(e.type) && "ident")}>{e.label}</div>

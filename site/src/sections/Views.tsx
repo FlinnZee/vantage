@@ -3,7 +3,7 @@
 // recording of a run.
 
 import { useEffect, useRef, useState } from "react";
-import { Clock, GlobeHemisphereWest, Graph, IdentificationCard, Table } from "@phosphor-icons/react";
+import { Clock, GlobeHemisphereWest, Graph, IdentificationCard, Pause, Play, Table } from "@phosphor-icons/react";
 import { SHOTS, VIDEO, shotUrl, type ShotName } from "../data/shots";
 import { useSectionKeys } from "../lib/keys";
 import { saveData, useInView, useMedia, useReducedMotion } from "../lib/motion";
@@ -54,28 +54,42 @@ const VIEWS: { id: ViewId; name: string; icon: typeof Graph; text: string; shot?
 
 const BOARD_LAYER: Record<BoardMode, Layer> = { run: "run", close: "board-cards", far: "board-far" };
 
-function RunVideo({ active }: { active: boolean }) {
+function RunVideo({ active, phone }: { active: boolean; phone: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const visible = useInView(frame, 0.5);
   const reduced = useReducedMotion();
-  const [auto] = useState(() => !saveData());
+  // on a phone the recording is asked for, not played: it is a large file for a small screen
+  const [auto] = useState(() => !saveData() && !phone);
   const [paused, setPaused] = useState(false);
   const [started, setStarted] = useState(false);
   const allowed = auto && !reduced;
   const play = active && visible && !paused && (allowed || started);
+  // the poster, and with it its download, waits until the frame is a screen or so away
+  const near = useInView(frame, 0, "100% 0px");
+  const [poster, setPoster] = useState<string | undefined>();
+  useEffect(() => {
+    if (near) setPoster(VIDEO.poster);
+  }, [near]);
+  const begun = useRef(false);
 
   useEffect(() => {
     const v = video.current;
     if (!v) return;
-    if (play) void v.play().catch(() => setPaused(true));
-    else v.pause();
+    if (play) {
+      // the hero has just shown the empty hub: the first play starts where the results burst out
+      if (!begun.current) {
+        begun.current = true;
+        v.currentTime = VIDEO.start;
+      }
+      void v.play().catch(() => setPaused(true));
+    } else v.pause();
   }, [play]);
 
   const asked = !allowed && !started;
   return (
     <div className="vw-video" ref={frame}>
-      <video ref={video} muted playsInline loop preload="none" poster={VIDEO.poster} aria-label={VIDEO.label} width={1440} height={900}>
+      <video ref={video} muted playsInline loop preload="none" poster={poster} aria-label={VIDEO.label} width={VIDEO.width} height={VIDEO.height}>
         <source src={VIDEO.webm} type="video/webm" />
         <source src={VIDEO.mp4} type="video/mp4" />
       </video>
@@ -84,8 +98,17 @@ function RunVideo({ active }: { active: boolean }) {
           Play the run
         </button>
       ) : (
-        <button type="button" className="vw-pause" onClick={() => setPaused((p) => !p)} tabIndex={active ? 0 : -1}>
-          {paused ? "Play" : "Pause"}
+        <button
+          type="button"
+          className="vw-pause"
+          onClick={() => setPaused((p) => !p)}
+          tabIndex={active ? 0 : -1}
+          aria-label={paused ? "Play the recording" : "Pause the recording"}
+        >
+          {paused ? <Play size={14} weight="bold" aria-hidden /> : <Pause size={14} weight="bold" aria-hidden />}
+          <span className="vw-pause-word" aria-hidden>
+            {paused ? "Play" : "Pause"}
+          </span>
         </button>
       )}
     </div>
@@ -125,12 +148,13 @@ function Zoom({ name, onClose }: { name: ShotName | null; onClose: () => void })
 
 export function Views() {
   const view = useStore((s) => s.view);
-  const [mode, setMode] = useState<BoardMode>("run");
-  const [seen, setSeen] = useState<Set<Layer>>(() => new Set<Layer>(["run"]));
+  const phone = useMedia("(max-width: 639px)");
+  // a phone opens the Board tab on the cards up close, which read at its size; the run is a tap away
+  const [mode, setMode] = useState<BoardMode>(() => (window.matchMedia("(max-width: 639px)").matches ? "close" : "run"));
+  const [seen, setSeen] = useState<Set<Layer>>(() => new Set<Layer>([BOARD_LAYER[mode]]));
   const [zoom, setZoom] = useState<ShotName | null>(null);
   const [said, setSaid] = useState("");
   const section = useRef<HTMLElement>(null);
-  const phone = useMedia("(max-width: 639px)");
   const current = VIEWS.find((v) => v.id === view)!;
   const layer: Layer = view === "board" ? BOARD_LAYER[mode] : current.shot!;
 
@@ -151,6 +175,7 @@ export function Views() {
   return (
     <section className="sec" id="views" aria-labelledby="views-title" ref={section}>
       <div className="wrap">
+        <div className="vw-in">
         <div className="vw-head">
           <div className="sec-head">
             <h2 className="h2" id="views-title">
@@ -186,7 +211,7 @@ export function Views() {
         <div className="vw-frame" id="views-panel" role="tabpanel" aria-labelledby={`tab-${view}`} data-video={layer === "run" || undefined}>
           {[...seen].map((l) => (
             <div key={l} className="vw-layer" data-on={l === layer || undefined} aria-hidden={l !== layer || undefined}>
-              {l === "run" ? <RunVideo active={l === layer} /> : <ShotLayer name={l} phone={phone} onOpen={setZoom} active={l === layer} />}
+              {l === "run" ? <RunVideo active={l === layer} phone={phone} /> : <ShotLayer name={l} phone={phone} onOpen={setZoom} active={l === layer} />}
             </div>
           ))}
         </div>
@@ -211,6 +236,7 @@ export function Views() {
             <p>{current.text}</p>
           </div>
           <p className="small vw-cap">{caption}</p>
+        </div>
         </div>
       </div>
       <Zoom name={zoom} onClose={() => setZoom(null)} />

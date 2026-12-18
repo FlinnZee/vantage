@@ -9,16 +9,20 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { Cpu, DiscordLogo, EnvelopeSimple, IdentificationCard, Path, Phone } from "@phosphor-icons/react";
 import { TILE_DEPTH, tileBodyMaterial, tileFaceMaterial, tileGeometries } from "@app/three/tile";
 import { glowTexture, iconTexture } from "@app/three/textures";
+import { MATRIX_ROWS, type InputType } from "../data/sources";
 import { clamp01, smoothstep } from "../lib/motion";
 import { blankFace, iconFace, shadowTexture, textFace, windowFace } from "./faces";
+import { typeInfo } from "../data/types";
 
-export type LabelId = "window" | "engine" | "offline" | "route" | "online" | "boundary" | "update";
+export type LabelId = "window" | "engine" | "offline" | "route" | "hops" | "online" | "boundary" | "update";
 export interface LabelPos {
   x: number;
   y: number;
   on: boolean;
   /** where the text sits from its anchor */
-  place: "above" | "below" | "below-left" | "at";
+  place: "above" | "below" | "at";
+  /** "end": the text ends at the anchor instead of starting there */
+  align?: "end";
 }
 export interface ArchHandle {
   setProgress(p: number): void;
@@ -28,9 +32,14 @@ export interface ArchHandle {
 }
 
 const MINT = new THREE.Color("#c5fdda");
-const WIRE = new THREE.Color("#4a4a4a");
+const WIRE = new THREE.Color("#5a5a5a");
 const GREY = new THREE.Color("#6e6e6e");
 const GROUND = new THREE.Color("#0e0e0e");
+const SLAB = new THREE.Color("#2a2a2a");
+const EDGE = new THREE.Color("#5a5a5a");
+const ICON = new THREE.Color("#c4c4c4");
+/** the faint mark on an online source's face: the kind of input it answers for */
+const MARK = new THREE.Color("#2e2e2e");
 const THICK = 1.2;
 const LIFT = (TILE_DEPTH * THICK) / 2;
 
@@ -52,8 +61,8 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   const env = pmrem.fromScene(room, 0.04);
   room.dispose();
   scene.environment = env.texture;
-  scene.add(new THREE.AmbientLight(0xffffff, 0.25));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.35);
   sun.position.set(-4, 9, 6);
   scene.add(sun);
 
@@ -115,6 +124,8 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     const group = new THREE.Group() as THREE.Group & Faded;
     const geo = w === d ? tileGeometries().body : own(new RoundedBoxGeometry(w, d, TILE_DEPTH, 4, 0.2));
     const bodyMat = own(tileBodyMaterial());
+    // one step lighter than the app's tiles: these sit on the page's ground, not on a lit board
+    bodyMat.color.set(SLAB);
     const body = new THREE.Mesh(geo, bodyMat);
     body.rotation.x = -Math.PI / 2;
     body.scale.set(w === d ? w : 1, w === d ? d : 1, THICK);
@@ -141,10 +152,16 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     return group;
   }
 
-  const iconMat = (icon: Parameters<typeof iconTexture>[0]) => own(tileFaceMaterial(iconTexture(icon)));
+  const iconMat = (icon: Parameters<typeof iconTexture>[0]) => {
+    const m = own(tileFaceMaterial(iconTexture(icon)));
+    m.uniforms.uInk.value.copy(ICON);
+    m.uniforms.uEdge.value.copy(EDGE);
+    return m;
+  };
   const plainMat = (dashed = false) => {
     const m = own(tileFaceMaterial(blank));
     m.uniforms.uDashed.value = dashed ? 1 : 0;
+    m.uniforms.uEdge.value.copy(EDGE);
     return m;
   };
   const pictureMat = (map: THREE.Texture) => own(new THREE.MeshBasicMaterial({ map: own(map), transparent: true, depthWrite: false }));
@@ -170,15 +187,24 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   const OFFLINE_X = [-2.25, -1.6, -0.95, -0.3];
   const offline = [Phone, DiscordLogo, EnvelopeSimple, IdentificationCard].map((I, i) => slab(0.55, 0.55, iconMat(I), V(OFFLINE_X[i], 0.16, -1.62)));
 
-  const route = slab(1.2, 1.2, iconMat(Path), V(2.2, 0.16, 0));
+  const ROUTE_X = 1.7;
+  const route = slab(1.2, 1.2, iconMat(Path), V(ROUTE_X, 0.16, 0));
+  const PANEL_X = 5.15;
   const ONLINE: THREE.Vector3[] = [];
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) ONLINE.push(V(4.9 + c * 0.56, 0.16, -1.0 + r * 1.0));
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 6; c++) ONLINE.push(V(PANEL_X + c * 0.56, 0.16, -1.0 + r * 1.0));
   const LIT = 8;
-  const columnMats = Array.from({ length: 6 }, () => plainMat());
-  const online = ONLINE.map((at, i) => slab(0.5, 0.5, columnMats[i % 6], at));
-  const litFace = plainMat();
-  litFace.uniforms.uInk.value.copy(MINT);
-  litFace.uniforms.uEdge.value.copy(MINT);
+  // the 18 online sources in the matrix's order, each marked with the kind of input it answers for
+  const ONLINE_KINDS = MATRIX_ROWS.filter((s) => s.network).map((s) => s.accepts[0] as InputType);
+  const markMat = (kind: InputType, ink: THREE.Color, edge: THREE.Color) => {
+    const m = own(tileFaceMaterial(iconTexture(typeInfo(kind).icon)));
+    m.uniforms.uInk.value.copy(ink);
+    m.uniforms.uEdge.value.copy(edge);
+    return m;
+  };
+  // one material per tile: each column fades in on its own
+  const onlineMats = ONLINE.map((_, i) => markMat(ONLINE_KINDS[i] ?? "domain", MARK, EDGE));
+  const online = ONLINE.map((at, i) => slab(0.5, 0.5, onlineMats[i], at));
+  const litFace = markMat(ONLINE_KINDS[LIT] ?? "domain", MINT, MINT);
   const litTile = new THREE.Mesh(tileGeometries().face, litFace);
   litTile.rotation.x = -Math.PI / 2;
   litTile.scale.set(0.5, 0.5, 1);
@@ -189,9 +215,12 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   litGlow.position.copy(ONLINE[LIT]).setY(0.5);
   scene.add(litGlow);
 
-  const HOPS = [V(3.2, 0.16, 0.7), V(3.7, 0.16, -0.5), V(4.2, 0.16, 0.4)];
+  // three relays on the way out, well clear of the sources so they never read as more of them
+  const HOPS = [V(2.75, 0.16, 0.5), V(3.35, 0.16, -0.5), V(3.95, 0.16, 0.45)];
   const hops = HOPS.map((at) => slab(0.42, 0.42, plainMat(), at));
-  const update = slab(0.5, 0.5, plainMat(true), V(-7.2, 0.16, -1.2));
+  // GitHub's release list: the update check leaves through the engine and the route, like a lookup
+  const UPDATE = V(ROUTE_X, 0.16, 2.25);
+  const update = slab(0.5, 0.5, plainMat(true), UPDATE);
 
   // ---------------------------------------------------------------- wires and joints
 
@@ -254,9 +283,10 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     windowRight: V(-3.0, Y, 0),
     engineLeft: V(-1.85, Y, 0),
     engineRight: V(0.05, Y, 0),
-    routeLeft: V(1.6, Y, 0),
-    routeRight: V(2.8, Y, 0),
-    panelEdge: V(4.55, Y, 0),
+    routeLeft: V(ROUTE_X - 0.6, Y, 0),
+    routeRight: V(ROUTE_X + 0.6, Y, 0),
+    routeFront: V(ROUTE_X, Y, 0.6),
+    panelEdge: V(PANEL_X - 0.4, Y, 0),
     lit: V(ONLINE[LIT].x, Y, 0),
   };
   const wWindowEngine = wire(WIRE);
@@ -312,13 +342,14 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
   // ---------------------------------------------------------------- camera
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
-  const target = V(0.6, 0, 0);
-  camera.position.copy(target).addScaledVector(V(5, 6.5, 8).normalize(), 30);
+  const target = V(0.9, 0, 0);
+  // from the front right and well above, so the long row runs diagonally and the scene fills the frame
+  camera.position.copy(target).addScaledVector(V(6, 7.2, 6.3).normalize(), 30);
   camera.lookAt(target);
   camera.updateMatrixWorld();
 
-  // what must fit on screen: every object, with room for the labels above and below
-  const BOUNDS = { x: [-7.6, 7.9], z: [-2.6, 1.8], y: [0, 0.5] };
+  // what must fit on screen: every object, from the edge of this computer to the last source
+  const BOUNDS = { x: [-6.3, 8.3], z: [-2.5, 2.6], y: [0, 0.5] };
 
   function fit() {
     const w = canvas.clientWidth || 1;
@@ -342,8 +373,9 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
           y1 = Math.max(y1, ry);
         }
     const aspect = w / h;
-    let halfW = (x1 - x0) / 2 / 0.95;
-    let halfH = (y1 - y0) / 2 / 0.74;
+    // 92% of the width; vertically, room for a label above and below
+    let halfW = (x1 - x0) / 2 / 0.92;
+    let halfH = (y1 - y0) / 2 / 0.8;
     if (halfW / halfH < aspect) halfW = halfH * aspect;
     else halfH = halfW / aspect;
     const cx = (x0 + x1) / 2;
@@ -417,7 +449,6 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
       const c = i % 6;
       const k = ss(0.3 + c * 0.01, 0.38 + c * 0.01, p);
       t.position.y = -0.4 + 0.56 * k;
-      columnMats[c].uniforms.uOpacity.value = k;
       t.setOpacity(k);
     });
     const hopsIn = routeIn * tor;
@@ -468,37 +499,72 @@ export function mount(canvas: HTMLCanvasElement, { onLabels }: { onLabels: (l: R
     mark.visible = landed > 0.004;
     (mark.material as THREE.MeshBasicMaterial).opacity = landed;
 
-    // the window stops at its own edge; only the update check leaves it
+    // the window stops at its own edge; even the update check is the engine's, by your route
     const stop = ss(0.82, 0.92, p);
     wStop.set(V(-3.6, Y, 1.3), V(0.6, Y, 1.3), stop);
     stopJoint.set(ss(0.9, 0.92, p), 0);
     const upd = ss(0.88, 0.96, p);
-    wUpdate.set(V(-5.8, Y, -0.7), V(-7.2, Y, -1.2), upd);
+    wUpdate.set(P.routeFront, V(UPDATE.x, Y, UPDATE.z - 0.3), upd);
     update.setOpacity(upd);
   }
 
   // ---------------------------------------------------------------- labels
 
-  // each label shows while the part of the story it explains is on screen
+  // Each label shows while the part of the story it explains is on screen. It
+  // hangs from the drawn outline of what it names (above or below it, from its
+  // left edge), so a label never sits on its own slab.
   const within = (...ranges: [number, number][]) => ranges.some(([a, b]) => p >= a && p < b);
-  const ANCHORS: Record<LabelId, () => Omit<LabelPos, "x" | "y"> & { at: THREE.Vector3 }> = {
-    window: () => ({ at: windowSlab.position.clone().add(V(-1.2, LIFT, 0.95)), on: within([0.17, 0.5], [0.8, 1.01]), place: "below" }),
-    engine: () => ({ at: engine.position.clone().add(V(-0.95, LIFT, 0.95)), on: within([0.2, 0.57]), place: "below" }),
-    offline: () => ({ at: V(OFFLINE_X[0] - 0.2, 0.16 + LIFT, -1.9), on: within([0.29, 0.5]), place: "above" }),
-    route: () => ({ at: V(1.6, 0.16 + LIFT, 0.6), on: within([0.4, 0.8]), place: "below-left" }),
-    online: () => ({ at: V(5.0, 0.16 + LIFT, -1.25), on: within([0.42, 0.8]), place: "above" }),
-    boundary: () => ({ at: V(-6.0, 0, -2.4), on: p > 0.26, place: "at" }),
-    update: () => ({ at: V(-7.2, 0.16 + LIFT, -1.45), on: p > 0.95, place: "above" }),
+  type Footprint = { at: THREE.Vector3; w: number; d: number }[];
+  const one = (g: THREE.Object3D, w: number, d: number): Footprint => [{ at: g.position, w, d }];
+  type Anchor = { on: boolean; place: LabelPos["place"]; of?: Footprint; point?: THREE.Vector3; side?: "end"; align?: "end" };
+  const ANCHORS: Record<LabelId, () => Anchor> = {
+    window: () => ({ of: one(windowSlab, 2.8, 1.9), on: within([0.17, 0.5], [0.8, 1.01]), place: "below" }),
+    engine: () => ({ of: one(engine, 1.9, 1.9), on: within([0.2, 0.57]), place: "below" }),
+    offline: () => ({ of: offline.map((t) => ({ at: t.position, w: 0.55, d: 0.55 })), on: within([0.29, 0.5]), place: "above" }),
+    // over the open ground to the right of the route, clear of the offline row
+    route: () => ({ of: one(route, 1.2, 1.2), on: within([0.4, 0.8]), place: "above", side: "end" }),
+    // to the left of the relays, clear of the sources
+    hops: () => ({ of: hops.map((h) => ({ at: h.position, w: 0.42, d: 0.42 })), on: within([0.4, 0.8]) && tor > 0.5, place: "below", align: "end" }),
+    online: () => ({ of: online.map((t) => ({ at: t.position, w: 0.5, d: 0.5 })), on: within([0.42, 0.8]), place: "above" }),
+    boundary: () => ({ point: V(-6.0, 0, -2.4), on: p > 0.26, place: "at" }),
+    update: () => ({ of: one(update, 0.5, 0.5), on: p > 0.95, place: "below" }),
   };
+
+  const corner = V(0, 0, 0);
+  /** The screen rectangle a set of slabs covers, in canvas pixels. */
+  function outline(of: Footprint, w: number, h: number) {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const { at, w: sw, d } of of)
+      for (const dx of [-sw / 2, sw / 2])
+        for (const dz of [-d / 2, d / 2])
+          for (const dy of [-LIFT, LIFT]) {
+            corner.set(at.x + dx, at.y + dy, at.z + dz).project(camera);
+            const x = ((corner.x + 1) / 2) * w;
+            const y = ((1 - corner.y) / 2) * h;
+            x0 = Math.min(x0, x);
+            x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+          }
+    return { x0, x1, y0, y1 };
+  }
 
   function labels() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const out = {} as Record<LabelId, LabelPos>;
     for (const id of Object.keys(ANCHORS) as LabelId[]) {
-      const { at, on, place } = ANCHORS[id]();
-      const v = at.project(camera);
-      out[id] = { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, on, place };
+      const { of, point, on, place, side, align } = ANCHORS[id]();
+      if (point) {
+        const v = point.clone().project(camera);
+        out[id] = { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, on, place };
+        continue;
+      }
+      const r = outline(of!, w, h);
+      out[id] = { x: side === "end" ? r.x1 - 10 : r.x0 + 6, y: place === "above" ? r.y0 - 4 : r.y1 + 4, on, place, align };
     }
     onLabels(out);
   }

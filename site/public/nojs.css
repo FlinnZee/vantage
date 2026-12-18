@@ -1,0 +1,11 @@
+/* Only loaded without JavaScript (from a noscript tag): the sections below the
+   hero are drawn by script, so the links to them, the menu and the room kept
+   for them go. The hero's copy, its buttons and the board picture stay. */
+.nav-links,
+.nav-menu,
+.hero-strip {
+  display: none !important;
+}
+#app {
+  min-height: 0 !important;
+}

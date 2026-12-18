@@ -1,8 +1,8 @@
 // Ported from src/ui/entity-bits.tsx (ConfidenceBadge).
 
 import type { Confidence } from "@app/engine/types";
-import { CONFIDENCE_META } from "@app/lib/entity";
 import { cn } from "@app/lib/cn";
+import { CONFIDENCE_META } from "../data/types";
 
 export function ConfidenceBadge({ value, compact }: { value?: Confidence; compact?: boolean }) {
   if (!value) return null;

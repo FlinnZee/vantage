@@ -3,10 +3,10 @@
 
 import type { CSSProperties } from "react";
 import type { Entity, EntityType } from "@app/engine/types";
-import { TYPE_META, isAlarm, topSeverity } from "@app/lib/entity";
 import { cn } from "@app/lib/cn";
 import { ConfidenceBadge } from "./Badge";
 import { TypeTile } from "./Tile";
+import { isAlarm, topSeverity, typeInfo } from "../data/types";
 
 const CARD_TYPE: Partial<Record<EntityType, string>> = { service: "Service", crypto: "Crypto" };
 
@@ -26,7 +26,7 @@ export function EntityCard({ e, lead, className, style }: { e: Entity; lead?: bo
         <TypeTile type={e.type} size={e.seed ? 42 : 36} state={tone === "seed" ? "seed" : tone === "alarm" ? "alarm" : "idle"} className="tt-bevel" />
         <div className="card-text">
           <div className="card-kind">
-            <span>{e.seed ? `${TYPE_META[e.type].one} you searched` : (CARD_TYPE[e.type] ?? TYPE_META[e.type].one)}</span>
+            <span>{e.seed ? `${typeInfo(e.type).one} you searched` : (CARD_TYPE[e.type] ?? typeInfo(e.type).one)}</span>
             {!e.seed && <ConfidenceBadge value={e.confidence} compact />}
           </div>
           <div className={cn("card-label", e.seed && "card-label-seed")}>{e.label}</div>

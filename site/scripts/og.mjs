@@ -1,5 +1,5 @@
 // Renders public/og.png (1200x630) from the built site's own hero: the headline,
-// the lead and the demo board in its final state. Run by hand after
+// one line under it and the demo board in its final state. Run by hand after
 // `npm run site:build`, and commit the image.
 //
 // Needs Playwright, which is not a project dependency. With a global install:
@@ -25,6 +25,11 @@ try {
   await page.goto(`http://localhost:${PORT}/vantage/`, { waitUntil: "networkidle" });
   await page.evaluate(() => document.fonts.ready);
   await page.addStyleTag({ path: fileURLToPath(new URL("og.css", import.meta.url)) });
+  // a card is read at thumbnail size: the headline and one line, not the whole lead
+  await page.evaluate(() => {
+    const lead = document.querySelector(".hero-lead");
+    if (lead) lead.textContent = "Free, open-source OSINT workbench for Windows.";
+  });
   await page.waitForSelector(".hb-tile[data-label='ada-quill']");
   await page.waitForTimeout(300);
   await page.screenshot({ path: fileURLToPath(new URL("../public/og.png", import.meta.url)), clip: { x: 0, y: 0, width: 1200, height: 630 } });

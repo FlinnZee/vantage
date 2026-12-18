@@ -3,11 +3,10 @@ import { DownloadSimple, GithubLogo } from "@phosphor-icons/react";
 import { cn } from "@app/lib/cn";
 import { RELEASES_LATEST, REPO } from "../lib/links";
 
-
-/** Download now: opens the latest release page on GitHub, never a file. */
+/** Download now: opens the latest release page on GitHub, in this tab, never a file. */
 export function DownloadButton({ size = "md", className }: { size?: "md" | "nav" | "xl"; className?: string }) {
   return (
-    <a className={cn("btn btn-primary", size !== "md" && `btn-${size}`, className)} href={RELEASES_LATEST} target="_blank" rel="noopener">
+    <a className={cn("btn btn-primary", size !== "md" && `btn-${size}`, className)} href={RELEASES_LATEST}>
       <DownloadSimple size={size === "nav" ? 16 : 18} aria-hidden />
       Download now
     </a>

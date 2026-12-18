@@ -4,12 +4,13 @@
 
 import { useCallback, useState } from "react";
 import { saveData, useMedia, useReducedMotion } from "../lib/motion";
+import { SHOTS } from "../data/shots";
 import { Figure } from "../ui/Figure";
 import { SourceButton } from "../ui/Button";
 import { ArchFallback } from "./ArchFallback";
 import { ArchStage, RouteToggle, Steps } from "./ArchStage";
 import { Ledger } from "./Ledger";
-import { PRIVACY_LEAD } from "./privacyCopy";
+import { Ident, PRIVACY_LEAD } from "./privacyCopy";
 
 function webgl2(): boolean {
   try {
@@ -49,7 +50,17 @@ export function Privacy() {
         </div>
       )}
       <div className="wrap privacy-after">
-        <Figure name="settings" width="min(100vw - 64px, 760px)" className="privacy-fig" />
+        <div className="privacy-set">
+          <div>
+            <h3 className="h3">Where you set the route</h3>
+            <p className="body">
+              In the app, Settings under Engine is where you set the proxy every lookup takes. Leave it empty to connect directly. Here it is Tor, at{" "}
+              <Ident>socks5h://127.0.0.1:9050</Ident>.
+            </p>
+          </div>
+          <Figure name="settings" width="min(100vw - 64px, 820px)" caption={false} className="privacy-fig only-wide" />
+          <Figure name="settings" width="100vw - 40px" crop={SHOTS.settings.mobile} caption={false} className="privacy-fig only-narrow" />
+        </div>
         <Ledger />
         <div className="use">
           <h3 className="h3">Use it on what you may look into.</h3>

@@ -5,13 +5,13 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
 import { detectKind, validate } from "@app/lib/detect";
-import { TYPE_META } from "@app/lib/entity";
 import { cn } from "@app/lib/cn";
 import { ARTICLE_NAME, COUNT, offlineOnly, type InputType } from "../data/sources";
 import type { Preset } from "../data/layouts";
 import { T, TYPED } from "../data/script";
 import { Kbd } from "../ui/Kbd";
 import type { RunState } from "./run";
+import { typeInfo } from "../data/types";
 
 const DEMO_VALUES = new Set(["ada-quill", "ada quill", "ada.quill@example.com", "quill.example", "203.0.113.42"]);
 
@@ -22,6 +22,7 @@ const VERB: Partial<Record<InputType, string>> = {
 };
 
 const IDLE_HELP = "Nothing you type here is looked up.";
+const SEARCH_PLACEHOLDER = "Search an email, username, name, phone, domain, IP, wallet or Discord ID";
 
 /** What the helper says about a probe value. */
 export function readout(value: string): { type: InputType; text: string } | null {
@@ -50,7 +51,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
   const typed = done ? "" : TYPED.slice(0, s.typed);
   const kind: InputType | null = done ? (read?.type ?? null) : s.typed >= T.detectAfter ? "username" : null;
   const valid = done ? !!read && !validate(read.type, query) : s.typed >= T.detectAfter;
-  const KindIcon = kind ? TYPE_META[kind].icon : null;
+  const KindIcon = kind ? typeInfo(kind).icon : null;
 
   // the screen reader hears the reading once typing pauses
   useEffect(() => {
@@ -84,7 +85,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
               }
               if (e.key === "Escape") setQuery("");
             }}
-            placeholder={done ? "Try your own: an email, a domain, an IP" : "Search an email, username, name, phone, domain, IP, wallet or Discord ID"}
+            placeholder={done ? (p.name === "mobile" ? "Try an email, a domain, an IP" : "Try your own: an email, a domain, an IP") : SEARCH_PLACEHOLDER}
             aria-label="Try an input: Vantage says what it reads it as. Nothing is looked up."
             aria-describedby="hb-help"
             spellCheck={false}
@@ -95,7 +96,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
             <span className="hb-ghost" aria-hidden>
               {typed ? <span className="ident hb-ghost-text">{typed}</span> : null}
               {s.phase === "idle" || s.phase === "typing" ? <span className="hb-caret" /> : null}
-              {!typed && <span className="hb-ghost-ph">Search an email, username, name, phone, domain, IP, wallet or Discord ID</span>}
+              {!typed && <span className="hb-ghost-ph">{SEARCH_PLACEHOLDER}</span>}
             </span>
           )}
         </span>
@@ -105,7 +106,7 @@ export function Probe({ p, s, onFocusDuringRun, onSee }: Props) {
         <span className="hb-kind" aria-hidden>
           <span key={kind ?? "auto"} className="hb-kind-in">
             {KindIcon && <KindIcon size={14} />}
-            {kind ? TYPE_META[kind].one : "Auto"}
+            {kind ? typeInfo(kind).one : "Auto"}
           </span>
         </span>
       </label>

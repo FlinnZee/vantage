@@ -5,9 +5,9 @@ import { useRef, useState, type ReactNode } from "react";
 import { useSectionKeys } from "../lib/keys";
 import { useMedia } from "../lib/motion";
 import { setState, type ViewId } from "../lib/store";
+import { SHOTS } from "../data/shots";
 import { Figure } from "../ui/Figure";
 import { Kbd } from "../ui/Kbd";
-import { Margin } from "./Margin";
 
 interface Binding {
   keys: ReactNode[];
@@ -74,13 +74,16 @@ export function Keys() {
 
   return (
     <section className="sec" id="keys" aria-labelledby="keys-title">
-      <div className="wrap split">
-        <Margin
-          id="keys"
-          title="Keyboard first"
-          lead={touch ? "The things you do often have a key in the desktop app." : "The things you do often have a key. The number keys work on this page too."}
-        />
-        <div className="split-inst">
+      <div className="wrap">
+        <div className="sec-head">
+          <h2 className="h2" id="keys-title">
+            Keyboard first
+          </h2>
+          <p className="lead">
+            {touch ? "The things you do often have a key in the desktop app." : "The things you do often have a key. The number keys work on this page too."}
+          </p>
+        </div>
+        <div className="keys-wide">
           <div className="keys" ref={slab}>
             {COLUMNS.map((c) => (
               <div key={c.title} className="keys-col">
@@ -109,7 +112,9 @@ export function Keys() {
               </div>
             ))}
           </div>
-          <Figure name="palette" width="min(100vw - 64px, 640px)" className="keys-fig" />
+          <p className="body keys-note">{SHOTS.palette.caption}</p>
+          <Figure name="palette" width="min(100vw - 64px, 920px)" caption={false} className="keys-fig only-wide" />
+          <Figure name="palette" width="100vw - 40px" crop={SHOTS.palette.mobile} caption={false} className="keys-fig only-narrow" />
         </div>
       </div>
     </section>
