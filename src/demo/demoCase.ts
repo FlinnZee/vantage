@@ -11,26 +11,26 @@ function ent(e: Omit<Entity, "id"> & { id?: string }): Entity {
 }
 
 export function buildDemoCase(id: string): CaseDoc {
-  const seed = ent({ type: "username", value: "ada-quill", label: "ada-quill", seed: true, depth: 0, source: "input" });
+  const seed = ent({ type: "username", value: "drv0id", label: "drv0id", seed: true, depth: 0, source: "input" });
   const person = ent({
     type: "person",
-    value: "https://github.example/ada-quill",
-    label: "Ada Quill",
+    value: "https://github.example/drv0id",
+    label: "dr.v0id",
     source: "GitHub profile",
     confidence: "confirmed",
     method: "GitHub API",
     depth: 1,
-    props: { company: "Northwind Labs", bio: "Maps, radios and small tools", followers: "128", public_repos: "24" },
+    props: { company: "v0id labs", bio: "Maps, radios and small tools", followers: "128", public_repos: "24" },
     times: [{ label: "GitHub account created", at: "2016-03-14" }],
   });
   const gh = ent({
     type: "account",
-    value: "https://github.example/ada-quill",
+    value: "https://github.example/drv0id",
     label: "GitHub",
     source: "Username footprint",
     confidence: "confirmed",
     method: "GitHub API",
-    url: "https://github.example/ada-quill",
+    url: "https://github.example/drv0id",
     depth: 1,
     props: { platform: "GitHub", category: "Developer" },
   });
@@ -44,7 +44,7 @@ export function buildDemoCase(id: string): CaseDoc {
   ].map(([platform, cat, conf, method, created]) =>
     ent({
       type: "account",
-      value: `https://${String(platform).toLowerCase().replace(/[^a-z]/g, "")}.example/ada-quill`,
+      value: `https://${String(platform).toLowerCase().replace(/[^a-z]/g, "")}.example/drv0id`,
       label: String(platform),
       source: "Username footprint",
       confidence: conf as Entity["confidence"],
@@ -56,8 +56,8 @@ export function buildDemoCase(id: string): CaseDoc {
   );
   const email = ent({
     type: "email",
-    value: "ada.quill@example.com",
-    label: "ada.quill@example.com",
+    value: "dr.v0id@example.com",
+    label: "dr.v0id@example.com",
     source: "GitHub commits",
     confidence: "confirmed",
     method: "public commit metadata",
@@ -65,20 +65,20 @@ export function buildDemoCase(id: string): CaseDoc {
   });
   const breach = ent({
     type: "breach",
-    value: "ExampleShop",
-    label: "ExampleShop",
+    value: "OldForum",
+    label: "OldForum",
     source: "XposedOrNot",
     confidence: "confirmed",
     method: "breach index",
     depth: 2,
     props: { exposed: "email, name, password hash" },
-    findings: [{ label: "Breached in", value: "ExampleShop (2021)", severity: "high", source: "XposedOrNot" }],
-    times: [{ label: "ExampleShop breach", at: "2021-09-17" }],
+    findings: [{ label: "Breached in", value: "OldForum (2021)", severity: "high", source: "XposedOrNot" }],
+    times: [{ label: "OldForum breach", at: "2021-09-17" }],
   });
   const domain = ent({
     type: "domain",
-    value: "quill.example",
-    label: "quill.example",
+    value: "v0id.example",
+    label: "v0id.example",
     source: "GitHub profile",
     confidence: "confirmed",
     method: "profile website field",
@@ -113,7 +113,7 @@ export function buildDemoCase(id: string): CaseDoc {
       { label: "Possible vulnerability (version based)", value: "CVE-2023-38408", severity: "high", source: "Shodan" },
     ],
   });
-  const org = ent({ type: "org", value: "Northwind Labs", label: "Northwind Labs", source: "GitHub profile", confidence: "confirmed", method: "profile company field", depth: 1 });
+  const org = ent({ type: "org", value: "v0id labs", label: "v0id labs", source: "GitHub profile", confidence: "confirmed", method: "profile company field", depth: 1 });
   const berlin = ent({
     type: "location",
     value: "Berlin, Germany",
@@ -126,17 +126,17 @@ export function buildDemoCase(id: string): CaseDoc {
   });
   const photo = ent({
     type: "location",
-    value: "6.9271,79.8612",
-    label: "Photo GPS: Colombo",
+    value: "38.7223,-9.1393",
+    label: "Photo GPS: Lisbon",
     source: "EXIF",
     confidence: "confirmed",
     method: "GPS tags in an image",
     depth: 1,
-    geo: { lat: 6.9271, lon: 79.8612, label: "Colombo, Sri Lanka", precision: "exact" },
-    findings: [{ label: "GPS position in image", value: "6.92710, 79.86120", severity: "high", source: "EXIF" }],
+    geo: { lat: 38.7223, lon: -9.1393, label: "Lisbon, Portugal", precision: "exact" },
+    findings: [{ label: "GPS position in image", value: "38.72230, -9.13930", severity: "high", source: "EXIF" }],
     times: [{ label: "Photo taken", at: "2024-08-03T17:42:00" }],
   });
-  const handle2 = ent({ type: "username", value: "adaquill", label: "adaquill", source: "Name permutations", confidence: "unverified", method: "built from the full name", depth: 2 });
+  const handle2 = ent({ type: "username", value: "dr_v0id", label: "dr_v0id", source: "Name permutations", confidence: "unverified", method: "built from the display name", depth: 2 });
 
   const entities = [seed, person, gh, ...accounts, email, breach, domain, ip, service, org, berlin, photo, handle2];
   const link = (a: Entity, b: Entity, label: string): Edge => ({ id: edgeId(a.id, b.id), source: a.id, target: b.id, label });
@@ -155,7 +155,7 @@ export function buildDemoCase(id: string): CaseDoc {
     link(seed, photo, "photo"),
   ];
 
-  const doc = blankCase(id, "Demo: ada-quill");
+  const doc = blankCase(id, "Demo: drv0id");
   const now = Date.now();
   return {
     ...doc,
@@ -166,7 +166,7 @@ export function buildDemoCase(id: string): CaseDoc {
     notes: {
       note_demo: {
         id: "note_demo",
-        text: "Same handle on six platforms. The commit email ties GitHub to a 2021 breach. Check whether the Colombo photo is hers.",
+        text: "Same handle on six platforms. The commit email ties GitHub to a 2021 breach. Check whether the Lisbon photo is theirs.",
         x: 520,
         y: -260,
         createdAt: now,
@@ -175,10 +175,10 @@ export function buildDemoCase(id: string): CaseDoc {
     // newest first, the order the store keeps the log in
     activity: [
       { id: "a_demo_5", at: now - 40_000, kind: "image", text: "Added beach.jpg and pinned its GPS position" },
-      { id: "a_demo_4", at: now - 50_000, kind: "expand", text: "Expanded quill.example" },
+      { id: "a_demo_4", at: now - 50_000, kind: "expand", text: "Expanded v0id.example" },
       { id: "a_demo_3", at: now - 54_000, kind: "source", text: "GitHub profile returned 5", state: "done", count: 5, ms: 640 },
       { id: "a_demo_2", at: now - 55_000, kind: "source", text: "Username footprint returned 7", state: "done", count: 7, ms: 4120 },
-      { id: "a_demo_1", at: now - 60_000, kind: "run", text: "Searched ada-quill" },
+      { id: "a_demo_1", at: now - 60_000, kind: "run", text: "Searched drv0id" },
     ],
   };
 }

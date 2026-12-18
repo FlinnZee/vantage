@@ -142,11 +142,11 @@ describe("files built to stall the parsers", () => {
     const b = utf8(
       "%PDF-1.4\n1 0 obj << /Title (Old notes) >> endobj\n" +
         filler +
-        "1 0 obj << /Title (Field notes) /Author (Ada Quill) >> endobj\n2 0 obj << /Type /Catalog /Pages 3 0 R >> endobj\n3 0 obj << /Type /Pages /Count 4 >> endobj\n" +
+        "1 0 obj << /Title (Field notes) /Author (Daniel Hart) >> endobj\n2 0 obj << /Type /Catalog /Pages 3 0 R >> endobj\n3 0 obj << /Type /Pages /Count 4 >> endobj\n" +
         "trailer << /Info 1 0 R /Root 2 0 R >>\n"
     );
     const [meta, ms] = await timedAsync(() => readDocMeta(b, "headers.pdf"));
-    expect(meta).toMatchObject({ title: "Field notes", author: "Ada Quill", pages: "4" });
+    expect(meta).toMatchObject({ title: "Field notes", author: "Daniel Hart", pages: "4" });
     expect(ms).toBeLessThan(BUDGET_MS * 2);
   });
 
@@ -182,10 +182,10 @@ describe("files built to stall the parsers", () => {
   });
 
   it("an uncompressed object stream is still read", async () => {
-    const info = "<< /Title (Harbour survey) /Author (Ada Quill) >>";
+    const info = "<< /Title (Harbour survey) /Author (Daniel Hart) >>";
     const head = "5 0 ";
     const b = pdf("1.5", [[4, pdfStream(`/Type /ObjStm /N 1 /First ${head.length}`, latin1(head + info))]], "/Info 5 0 R");
-    expect(await readDocMeta(b, "plain-stream.pdf")).toMatchObject({ title: "Harbour survey", author: "Ada Quill" });
+    expect(await readDocMeta(b, "plain-stream.pdf")).toMatchObject({ title: "Harbour survey", author: "Daniel Hart" });
   });
 
   it("a compound file that claims a huge mini stream allocates only what the file holds", async () => {

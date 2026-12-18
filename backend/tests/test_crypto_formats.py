@@ -73,7 +73,7 @@ def test_a_typo_keeps_the_chain_and_fails_the_checksum(address):
 
 @pytest.mark.parametrize(
     "value",
-    ["octocat", "ada-quill", "example.com", "ada-quill.eth", "203.0.113.7", "", "0x123", "bc1", "q" * 30,
+    ["octocat", "daniel-hart", "example.com", "daniel-hart.eth", "203.0.113.7", "", "0x123", "bc1", "q" * 30,
      cc.b58check_encode(bytes([0x4C]) + bytes(20))],  # a Dash address: a real format Vantage does not read
 )
 def test_other_values_are_not_addresses(value):

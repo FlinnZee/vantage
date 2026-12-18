@@ -58,7 +58,7 @@ def plain_text(fragment: str, limit: int) -> str | None:
 
 def looks_like_name(text: str | None) -> bool:
     """Two to four words of letters: worth a person entity (a display name such as
-    "ada_quill" or an emoji is not)."""
+    "dr_v0id" or an emoji is not)."""
     if not text:
         return False
     words = text.split()

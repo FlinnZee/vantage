@@ -13,7 +13,7 @@ from engine.detect import MAX_INPUT, canonical_value, chain_of, detect_kind, val
         ("example.io", "username"),
         ("example.com", "domain"),
         ("blog.example.io", "domain"),
-        ("alice@example.com", "email"),
+        ("nadia@example.com", "email"),
         ("8.8.8.8", "ip"),
         ("2001:db8::1", "ip"),
         ("0x" + "ab" * 20, "crypto"),
@@ -22,7 +22,7 @@ from engine.detect import MAX_INPUT, canonical_value, chain_of, detect_kind, val
         ("175928847299117063", "discord"),
         ("+94 77 123 4567", "phone"),
         ("(555) 123-4567", "phone"),
-        ("John Doe", "name"),
+        ("Mira Lind", "name"),
         ("José Álvarez", "name"),
         ("johndoe", "username"),
         ("@johndoe", "username"),
@@ -46,9 +46,9 @@ def test_validation_messages():
 
 def test_canonical_values():
     assert canonical_value("username", "@johndoe") == "johndoe"
-    assert canonical_value("email", "Alice@Example.com") == "alice@example.com"
+    assert canonical_value("email", "Nadia@Example.com") == "nadia@example.com"
     assert canonical_value("ip", "2001:0db8::0001") == "2001:db8::1"
-    assert canonical_value("name", "John    Doe") == "John Doe"
+    assert canonical_value("name", "Mira    Lind") == "Mira Lind"
 
 
 @pytest.mark.parametrize(
@@ -149,5 +149,5 @@ def test_solana_is_only_auto_detected_in_its_usual_form():
 
 
 def test_crypto_messages():
-    assert validate("crypto", "ada-quill").startswith("That is not an address Vantage can look up.")
-    assert "Litecoin, Dogecoin, TRON and Solana" in validate("crypto", "ada-quill")
+    assert validate("crypto", "daniel-hart").startswith("That is not an address Vantage can look up.")
+    assert "Litecoin, Dogecoin, TRON and Solana" in validate("crypto", "daniel-hart")

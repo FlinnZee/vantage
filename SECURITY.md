@@ -56,7 +56,7 @@ Every release lists the SHA-256 checksum of each installer and package in its no
 On Windows, run this in PowerShell in your Downloads folder:
 
 ```powershell
-Get-FileHash .\Vantage_2.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Vantage_2.1.1_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash it prints must match the one in the release notes exactly.

@@ -10,8 +10,8 @@ describe("EXIF", () => {
         make: "Examplecam",
         serial: "SN-000123",
         lensSerial: "LN-998877",
-        owner: "Ada Quill",
-        hostComputer: "ADA-LAPTOP",
+        owner: "Daniel Hart",
+        hostComputer: "DANIEL-LAPTOP",
         dateTime: "2024-08-03T17:42:00",
         modified: "2024-09-01T10:00:00",
         offset: "+02:00",
@@ -21,10 +21,10 @@ describe("EXIF", () => {
         direction: 214.5,
         directionRef: "true",
         gpsTime: "2024-08-03T15:42:05Z",
-        author: "Ada Q.",
+        author: "Daniel Q.",
         keywords: "harbour; boats",
         comment: "test comment",
-        copyright: "(c) Ada Quill",
+        copyright: "(c) Daniel Hart",
         uniqueId: "0123456789abcdef0123456789abcdef",
       });
       const thumb = tinyJpeg(8, 8);
@@ -43,7 +43,7 @@ describe("EXIF", () => {
 
   it("reads the XMP packet next to the EXIF", () => {
     const x = parseExif(harbourJpeg());
-    expect(x.xmp).toMatchObject({ tool: "Example Photo Editor 3.1", creator: "Ada Quill", history: ["Example Photo Editor 3.0", "Example Photo Editor 3.1"] });
+    expect(x.xmp).toMatchObject({ tool: "Example Photo Editor 3.1", creator: "Daniel Hart", history: ["Example Photo Editor 3.0", "Example Photo Editor 3.1"] });
     const sum = exifSummary(x);
     expect(Object.keys(sum)).toEqual([
       "Camera", "Lens", "Taken", "GPS", "Altitude", "Exposure", "Software", "Serial", "Artist", "Lens serial", "Owner", "Author",
@@ -53,10 +53,10 @@ describe("EXIF", () => {
   });
 
   it("reads PNG and WebP", () => {
-    expect(parseExif(chartPng()).artist).toBe("Ada Quill");
+    expect(parseExif(chartPng()).artist).toBe("Daniel Hart");
     expect(parseExif(chartPng()).xmp?.tool).toBe("Example Photo Editor 3.1");
     expect(parseExif(chartWebp()).software).toBe("Firmware 1.02");
-    expect(parseExif(chartWebp()).xmp?.creator).toBe("Ada Quill");
+    expect(parseExif(chartWebp()).xmp?.creator).toBe("Daniel Hart");
   });
 
   it("never throws on a cut-off or junk file", () => {
@@ -76,15 +76,15 @@ describe("XMP and XML fields", () => {
   it("reads elements, lists and attributes", () => {
     expect(parseXmp(XMP)).toEqual({
       tool: "Example Photo Editor 3.1",
-      creator: "Ada Quill",
+      creator: "Daniel Hart",
       modified: "2024-09-01T10:00:00+02:00",
       history: ["Example Photo Editor 3.0", "Example Photo Editor 3.1"],
     });
     const xml = `<r a:x='one &amp; two'><dc:Title>Harbour <![CDATA[<draft>]]> &#x41;&#66; &lt;3</dc:Title><dc:subject/><dc:subject>later</dc:subject>
-      <dc:creator><rdf:Seq><rdf:li>Ada</rdf:li><rdf:li/><rdf:li>Ada</rdf:li><rdf:li>Example Clerk</rdf:li></rdf:Seq></dc:creator></r>`;
+      <dc:creator><rdf:Seq><rdf:li>Daniel</rdf:li><rdf:li/><rdf:li>Daniel</rdf:li><rdf:li>Example Clerk</rdf:li></rdf:Seq></dc:creator></r>`;
     expect(xmlField(xml, "dc:title")).toBe("Harbour <draft> AB <3");
     expect(xmlField(xml, "dc:subject")).toBe("later");
-    expect(xmlField(xml, "dc:creator")).toBe("Ada, Example Clerk");
+    expect(xmlField(xml, "dc:creator")).toBe("Daniel, Example Clerk");
     expect(xmlField(xml, "a:x")).toBe("one & two");
     expect(xmlField(xml, "dc:titl")).toBeUndefined();
     expect(xmlField(xml, "nothing")).toBeUndefined();

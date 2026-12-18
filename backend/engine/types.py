@@ -251,7 +251,7 @@ def is_digest(entity: Entity) -> bool:
     return digest_of(entity) is not None
 
 
-# ENS names (ada-quill.eth) are domain entities, but no DNS, RDAP, certificate, website or mail
+# ENS names (drv0id.eth) are domain entities, but no DNS, RDAP, certificate, website or mail
 # source can say anything about them: .eth is not in the DNS. The registry offers such an entity
 # only to sources registered with takes_ens=True.
 ENS_NAME = re.compile(r"(?:[a-z0-9_-]{1,63}\.){1,8}eth")

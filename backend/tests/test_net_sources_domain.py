@@ -1,6 +1,6 @@
 """Network group (2.1): domain and certificate sources against canned answers. Offline.
 
-Only fictional names (example.com, example.org, example.net, ada-quill.example) and
+Only fictional names (example.com, example.org, example.net, daniel-hart.example) and
 documentation addresses (203.0.113.0/24, 198.51.100.0/24) appear here.
 """
 import base64
@@ -192,12 +192,12 @@ async def test_certspotter_certificates_subdomains_and_pivots():
 
 
 async def test_certspotter_serial_with_the_top_bit_set_matches_crtsh():
-    rows = [issuance(CERT_COM, ["www.example.com", "example.com", "ada-quill.example"], "2051-01-02T00:00:00Z", "2051-04-02T00:00:00Z", None)]
+    rows = [issuance(CERT_COM, ["www.example.com", "example.com", "daniel-hart.example"], "2051-01-02T00:00:00Z", "2051-04-02T00:00:00Z", None)]
     async with make_ctx(routes({"api.certspotter.com/v1/issuances": json_response(rows)})) as ctx:
         result = await net_certs.certspotter(ent("domain", "example.com"), ctx)
     (cert,) = by_type(result.entities, "certificate")
     assert cert.value == "8fedcba987654321" and cert.label == "www.example.com (issued 2051-01-02)"
-    assert ("certificate:8fedcba987654321", "domain:ada-quill.example", "names") in edges(result)
+    assert ("certificate:8fedcba987654321", "domain:daniel-hart.example", "names") in edges(result)
 
 
 async def test_certspotter_limited_and_unreadable():
@@ -241,13 +241,13 @@ async def test_certificate_names_asks_for_the_der_form_first():
         serial = request.url.params["serial"]
         queries.append(serial)
         if serial == "008fedcba987654321":
-            return json_response([{"id": 1, "serial_number": "008fedcba987654321", "common_name": "www.example.com", "name_value": "www.example.com\nada-quill.example", "not_before": "2051-01-02T00:00:00"}])
+            return json_response([{"id": 1, "serial_number": "008fedcba987654321", "common_name": "www.example.com", "name_value": "www.example.com\ndaniel-hart.example", "not_before": "2051-01-02T00:00:00"}])
         return json_response([])
 
     async with make_ctx(routes({"crt.sh/": handler})) as ctx:
         result = await net_certs.certificate_names(ent("certificate", "8fedcba987654321"), ctx)
     assert queries == ["008fedcba987654321"]  # one request: the form crt.sh keeps
-    assert [d.value for d in by_type(result.entities, "domain")] == ["www.example.com", "ada-quill.example"]
+    assert [d.value for d in by_type(result.entities, "domain")] == ["www.example.com", "daniel-hart.example"]
     queries.clear()
     async with make_ctx(routes({"crt.sh/": handler})) as ctx:
         await net_certs.certificate_names(ent("certificate", "9fedcba987654321"), ctx)
@@ -263,7 +263,7 @@ async def test_website_links_the_served_certificate_and_its_names(monkeypatch):
         issuer="Example Trust",
         not_before="2051-01-02T00:00:00Z",
         not_after="2051-04-02T00:00:00Z",
-        names=["www.example.com", "example.com", "ada-quill.example"],
+        names=["www.example.com", "example.com", "daniel-hart.example"],
         serial="8FEDCBA987654321",
         subject="www.example.com",
         fingerprint="90c066db69cf673576df49c8a7307099fb7bec08b224c5b9a6627ab1ae5258e5",
@@ -278,8 +278,8 @@ async def test_website_links_the_served_certificate_and_its_names(monkeypatch):
     assert cert.value == "8fedcba987654321" and cert.label == "www.example.com (issued 2051-01-02)"
     assert cert.props["fingerprint"].startswith("90c066") and cert.props["log"] == "Served by the site"
     names = {d.value: d.confidence for d in by_type(result.entities, "domain") if d.id != root.id}
-    assert names == {"example.com": "confirmed", "ada-quill.example": "likely"}
-    assert ("certificate:8fedcba987654321", "domain:ada-quill.example", "names") in edges(result)
+    assert names == {"example.com": "confirmed", "daniel-hart.example": "likely"}
+    assert ("certificate:8fedcba987654321", "domain:daniel-hart.example", "names") in edges(result)
     described(result, root)
 
 
@@ -320,7 +320,7 @@ async def test_home_page_is_fetched_once_for_website_technologies_and_favicon(mo
 
 # ---------------------------------------------------------------- technology fingerprint
 PAGE = """<!doctype html><html><head>
-<title>Ada Quill notes</title>
+<title>Daniel Hart notes</title>
 <meta name="generator" content="WordPress 6.4.2">
 <link rel='stylesheet' href='https://example.com/wp-content/themes/notes/style.css'>
 <script src="https://example.com/wp-includes/js/wp-embed.min.js"></script>

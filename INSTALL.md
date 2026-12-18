@@ -18,7 +18,7 @@ skipped until you add that key in **Settings > API keys**.
 ### 1. Download
 
 1. Open the [latest release](https://github.com/FlinnZee/vantage/releases/latest).
-2. Under **Assets**, download **`Vantage_<version>_x64-setup.exe`**, for example `Vantage_2.1.0_x64-setup.exe`.
+2. Under **Assets**, download **`Vantage_<version>_x64-setup.exe`**, for example `Vantage_2.1.1_x64-setup.exe`.
 
 The `.msi` next to it is for IT departments that deploy software with Group Policy or Intune.
 Everyone else should use the `.exe`.
@@ -27,7 +27,7 @@ Everyone else should use the `.exe`.
 PowerShell, in your Downloads folder, run:
 
 ```powershell
-Get-FileHash .\Vantage_2.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Vantage_2.1.1_x64-setup.exe -Algorithm SHA256
 ```
 
 The hash must match the one in the release notes exactly. If it does not, delete the file and
@@ -116,13 +116,13 @@ It must print `OK` next to the file you downloaded. If it says `FAILED`, delete 
 **.deb** (the package manager installs WebKitGTK and anything else it needs)
 
 ```bash
-sudo apt install ./Vantage_2.1.0_amd64.deb
+sudo apt install ./Vantage_2.1.1_amd64.deb
 ```
 
 **.rpm**
 
 ```bash
-sudo dnf install ./Vantage-2.1.0-1.x86_64.rpm        # openSUSE: sudo zypper install ./Vantage-2.1.0-1.x86_64.rpm
+sudo dnf install ./Vantage-2.1.1-1.x86_64.rpm        # openSUSE: sudo zypper install ./Vantage-2.1.1-1.x86_64.rpm
 ```
 
 Start **Vantage** from your applications menu, or run `vantage` in a terminal. The first launch
@@ -131,12 +131,12 @@ shows a short intro and offers a sample case.
 **AppImage** (nothing to install, just run it)
 
 ```bash
-chmod +x Vantage_2.1.0_amd64.AppImage
-./Vantage_2.1.0_amd64.AppImage
+chmod +x Vantage_2.1.1_amd64.AppImage
+./Vantage_2.1.1_amd64.AppImage
 ```
 
 If it stops with a message about FUSE, run it with
-`./Vantage_2.1.0_amd64.AppImage --appimage-extract-and-run`, or see the AppImage project's
+`./Vantage_2.1.1_amd64.AppImage --appimage-extract-and-run`, or see the AppImage project's
 [FUSE guide](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
 
 ### Route lookups through Tor
@@ -193,7 +193,7 @@ or `libsecret` on Fedora): `secret-tool clear service Vantage/shodan username ap
 | What you see | What to do |
 |---|---|
 | The window is blank or flickers (common with NVIDIA drivers and on some Wayland setups) | Start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 vantage`. |
-| The status at the bottom left says the lookup engine is offline | Start the engine by hand to see why: `/usr/lib/Vantage/engine/vantage-backend --dev` (it should say `Uvicorn running`; Ctrl+C stops it). For the AppImage, unpack it first with `./Vantage_2.1.0_amd64.AppImage --appimage-extract`, then run `squashfs-root/usr/lib/Vantage/engine/vantage-backend --dev`, and delete the `squashfs-root` folder afterwards. [Open an issue](https://github.com/FlinnZee/vantage/issues) with what it prints. |
+| The status at the bottom left says the lookup engine is offline | Start the engine by hand to see why: `/usr/lib/Vantage/engine/vantage-backend --dev` (it should say `Uvicorn running`; Ctrl+C stops it). For the AppImage, unpack it first with `./Vantage_2.1.1_amd64.AppImage --appimage-extract`, then run `squashfs-root/usr/lib/Vantage/engine/vantage-backend --dev`, and delete the `squashfs-root` folder afterwards. [Open an issue](https://github.com/FlinnZee/vantage/issues) with what it prints. |
 | **Route through Tor** is missing from **Settings > Engine** | Install your distribution's `tor` package (see above) and restart Vantage. |
 | **Settings > API keys** says keys cannot be saved | No Secret Service keyring is running. See [API keys](#api-keys) above. |
 | The globe stays empty | WebGL is turned off in your graphics stack. Every other view still works. |
@@ -274,7 +274,7 @@ cd vantage
 ```
 
 To build a specific release instead of the latest code, check out its tag, for example
-`git checkout v2.1.0`.
+`git checkout v2.1.1`.
 
 #### 6. Install the dependencies
 

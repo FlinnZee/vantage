@@ -1,7 +1,7 @@
 {
   "name": "vantage",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "description": "Vantage \u2014 OSINT link-analysis investigation workbench",
   "author": "dr.v0id",

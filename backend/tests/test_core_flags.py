@@ -47,8 +47,8 @@ async def test_a_root_only_source_runs_once_in_a_depth_2_run():
 
     async def finder(entity: Entity, ctx: Ctx) -> Result:
         out = Result()
-        if entity.value == "ada-quill":
-            for handle in ("ada-quill-dev", "adaquill"):
+        if entity.value == "daniel-hart":
+            for handle in ("daniel-hart-dev", "danielhart"):
                 out.link(entity, Entity(type="username", value=handle, confidence="confirmed"), "also uses")
         return out
 
@@ -60,12 +60,12 @@ async def test_a_root_only_source_runs_once_in_a_depth_2_run():
         Transform("finder", "Finder", frozenset({"username"}), "finds handles", False, finder),
         Transform("heavy", "Heavy", frozenset({"username"}), "many sites", False, heavy, root_only=True),
     ]
-    root = Entity(type="username", value="ada-quill", seed=True)
+    root = Entity(type="username", value="daniel-hart", seed=True)
     events = await events_of(Run(root, transforms, RunConfig(depth=2), lambda: static_ctx(CTX)))
 
-    assert calls == ["ada-quill"]
+    assert calls == ["daniel-hart"]
     finder_ran = {e["entity_id"] for e in events if e["event"] == "source" and e["source_id"] == "finder" and e["state"] in ("done", "empty")}
-    assert finder_ran == {"username:ada-quill", "username:ada-quill-dev", "username:adaquill"}
+    assert finder_ran == {"username:daniel-hart", "username:daniel-hart-dev", "username:danielhart"}
     assert not [e for e in events if e["event"] == "source" and e["source_id"] == "heavy" and e["entity_id"] != root.id]
 
 
@@ -77,9 +77,9 @@ async def test_a_root_only_source_runs_on_an_expanded_entity_deep_in_the_board()
         return Result()
 
     t = Transform("heavy", "Heavy", frozenset({"username"}), "many sites", False, heavy, root_only=True)
-    root = Entity(type="username", value="adaquill", depth=3)
+    root = Entity(type="username", value="danielhart", depth=3)
     await events_of(Run(root, [t], RunConfig(depth=1), lambda: static_ctx(CTX)))
-    assert calls == ["adaquill"]
+    assert calls == ["danielhart"]
 
 
 # ---------------------------------------------------------------- paid
@@ -134,14 +134,14 @@ def test_paid_is_in_every_sources_entry():
 
 # ---------------------------------------------------------------- ENS names
 def test_ens_names_are_recognised():
-    assert ens_name(Entity(type="domain", value="ada-quill.eth")) == "ada-quill.eth"
-    assert ens_name(Entity(type="domain", value="Pay.Ada-Quill.ETH.")) == "pay.ada-quill.eth"
+    assert ens_name(Entity(type="domain", value="daniel-hart.eth")) == "daniel-hart.eth"
+    assert ens_name(Entity(type="domain", value="Pay.Daniel-Hart.ETH.")) == "pay.daniel-hart.eth"
     assert ens_name(Entity(type="domain", value="example.com")) is None
-    assert ens_name(Entity(type="username", value="ada-quill.eth")) is None
+    assert ens_name(Entity(type="username", value="daniel-hart.eth")) is None
 
 
 def test_only_ens_sources_are_offered_an_ens_name():
-    name = Entity(type="domain", value="ada-quill.eth")
+    name = Entity(type="domain", value="daniel-hart.eth")
     takers = [t.id for t in REGISTRY.values() if t.applies_to(name)]
     assert takers == ["ens"]
     domain = Entity(type="domain", value="example.com")
@@ -178,9 +178,9 @@ async def ens_run(tmp_path, path: str, body: dict) -> tuple[list[dict], list[str
 
 
 async def test_a_search_for_an_ens_name_only_asks_ens(tmp_path):
-    """ada-quill.eth: no DNS, RDAP, crt.sh, website or mail source is planned, nothing but the
+    """daniel-hart.eth: no DNS, RDAP, crt.sh, website or mail source is planned, nothing but the
     ENS services is asked, and no SPF or DMARC finding appears."""
-    events, hosts, _ = await ens_run(tmp_path, "/investigate", {"value": "ada-quill.eth", "kind": "auto", "depth": 1})
+    events, hosts, _ = await ens_run(tmp_path, "/investigate", {"value": "daniel-hart.eth", "kind": "auto", "depth": 1})
     start = events[0]
     assert start["seed"]["type"] == "domain"
     assert [p["source_id"] for p in start["plan"]] == ["ens"]
@@ -192,19 +192,19 @@ async def test_a_search_for_an_ens_name_only_asks_ens(tmp_path):
 
 
 async def test_an_address_at_an_ens_name_is_not_sent_anywhere(tmp_path):
-    events, hosts, _ = await ens_run(tmp_path, "/investigate", {"value": "ada@ada-quill.eth", "kind": "auto", "depth": 1})
+    events, hosts, _ = await ens_run(tmp_path, "/investigate", {"value": "daniel@daniel-hart.eth", "kind": "auto", "depth": 1})
     assert events[0]["seed"]["type"] == "email"
     planned = {p["source_id"] for p in events[0]["plan"]}
     assert all(not REGISTRY[i].network for i in planned), planned
     assert hosts == []
     # the same address at an ordinary domain still goes to the mail and breach sources
-    ordinary = Entity(type="email", value="ada@example.com", seed=True)
+    ordinary = Entity(type="email", value="daniel@example.com", seed=True)
     assert REGISTRY["mail_security"].applies_to(ordinary)
-    assert not REGISTRY["mail_security"].applies_to(Entity(type="email", value="ada@ada-quill.eth", seed=True))
+    assert not REGISTRY["mail_security"].applies_to(Entity(type="email", value="daniel@daniel-hart.eth", seed=True))
 
 
 async def test_a_source_picked_for_an_ens_name_says_why_it_did_not_run(tmp_path):
-    entity = {"type": "domain", "value": "pay.ada-quill.eth", "confidence": "confirmed", "seed": True}
+    entity = {"type": "domain", "value": "pay.daniel-hart.eth", "confidence": "confirmed", "seed": True}
     events, hosts, sources = await ens_run(tmp_path, "/expand", {"entity": entity, "sources": ["dns"], "depth": 1})
     assert [p["source_id"] for p in events[0]["plan"]] == ["dns"]
     skipped = [e for e in events if e["event"] == "source" and e["source_id"] == "dns"]

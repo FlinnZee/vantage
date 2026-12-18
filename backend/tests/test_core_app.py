@@ -90,7 +90,7 @@ async def test_a_mistyped_address_picked_by_hand_says_why():
     async with client() as c:
         r = await c.post("/investigate", json={"value": typo, "kind": "crypto"})
         e = await c.post("/expand", json={"entity": {"type": "crypto", "value": typo}})
-        other = await c.post("/investigate", json={"value": "ada-quill", "kind": "crypto"})
+        other = await c.post("/investigate", json={"value": "daniel-hart", "kind": "crypto"})
     assert r.status_code == 422 and e.status_code == 422
     assert r.json()["detail"] == "This is not a valid Litecoin address: its checksum does not match. Check it for a typo."
     assert other.json()["detail"].startswith("That is not an address Vantage can look up.")

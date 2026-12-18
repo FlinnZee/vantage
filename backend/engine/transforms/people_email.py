@@ -107,8 +107,8 @@ def _name_and_domain(text: str) -> tuple[list[str], str] | None:
 
 
 def split_name_domain(text: str) -> tuple[str, str] | None:
-    """("Ada Quill", "example.com") from "Ada Quill example.com", "Ada Quill @ example.com",
-    "Ada Quill <example.com>" or "Ada Quill, example.com"."""
+    """("Daniel Hart", "example.com") from "Daniel Hart example.com", "Daniel Hart @ example.com",
+    "Daniel Hart <example.com>" or "Daniel Hart, example.com"."""
     found = _name_and_domain(text)
     if found is None:
         return None
@@ -204,7 +204,7 @@ def guesses(full_name: str, domain: str) -> list[tuple[str, str]]:
 async def email_patterns(entity: Entity, ctx: Ctx) -> Result:
     found = name_and_domain(entity)
     if found is None:
-        raise SourceError("Type a full name and the company's domain, for example Ada Quill example.com.")
+        raise SourceError("Type a full name and the company's domain, for example Daniel Hart example.com.")
     name, domain = found
     out = Result()
     try:

@@ -53,7 +53,7 @@ export const STEPS: StepCopy[] = [
 
 // ---------------------------------------------------------------- step 2: the typing hub
 
-const DEMO_VALUE = "ada.quill@example.com";
+const DEMO_VALUE = "dr.v0id@example.com";
 const KINDS: EntityType[] = ["email", "username", "name", "phone", "domain", "ip", "crypto", "discord"];
 
 export interface HubDemoState {

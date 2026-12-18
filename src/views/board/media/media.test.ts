@@ -25,7 +25,7 @@ describe("clean copy", () => {
       expect(left).toEqual([]);
       expect(s.bytes.length).toBeLessThan(src.length);
       expect(s.removed.length).toBeGreaterThan(0);
-      expect(text(s.bytes)).not.toContain("Ada Quill");
+      expect(text(s.bytes)).not.toContain("Daniel Hart");
     });
   }
 
@@ -104,7 +104,7 @@ describe("documents", () => {
       title: "Quarterly harbour report",
       subject: "Boats & tides",
       keywords: "harbour",
-      author: "Ada Quill",
+      author: "Daniel Hart",
       lastModifiedBy: "Example Editor Person",
       tool: "ExampleOffice/1.0",
       created: "2023-05-04T09:15:00",
@@ -119,7 +119,7 @@ describe("documents", () => {
     expect(await readDocMeta(await budgetDocx(), "budget.docx")).toEqual({
       format: "Word document",
       title: "Harbour budget",
-      author: "Ada Quill",
+      author: "Daniel Hart",
       lastModifiedBy: "Example Clerk",
       company: "Example Harbour Ltd",
       tool: "Microsoft Office Word 16.0000",
@@ -136,7 +136,7 @@ describe("documents", () => {
     expect(await readDocMeta(objStmPdf(), "objstm.pdf")).toEqual({
       format: "PDF 1.5",
       title: "Harbour (draft)",
-      author: "Ada Quill",
+      author: "Daniel Hart",
       tool: "Example Writer",
       producer: "Example PDF Library 2.0",
       created: "2023-05-04T09:15:00+02:00",
@@ -149,7 +149,7 @@ describe("documents", () => {
     expect(await readDocMeta(await reportPdf(), "report.pdf")).toEqual({
       format: "PDF 1.7",
       title: "Quarterly harbour report",
-      author: "Ada Quill",
+      author: "Daniel Hart",
       subject: "Boats & tides",
       keywords: "harbour",
       tool: "ExampleOffice Writer",
@@ -163,7 +163,7 @@ describe("documents", () => {
     format: "Word 97-2003 document",
     title: "Quarterly harbour report",
     subject: "Boats & tides",
-    author: "Ada Quill",
+    author: "Daniel Hart",
     keywords: "harbour",
     template: "Normal.dot",
     lastModifiedBy: "Example Editor Person",
@@ -206,7 +206,7 @@ describe("documents", () => {
 
 describe("dropped files", () => {
   it("skips placeholder names", () => {
-    expect([usefulName("Microsoft Office User"), usefulName("admin"), usefulName("12345"), usefulName("Ada Quill")]).toEqual([undefined, undefined, undefined, "Ada Quill"]);
+    expect([usefulName("Microsoft Office User"), usefulName("admin"), usefulName("12345"), usefulName("Daniel Hart")]).toEqual([undefined, undefined, undefined, "Daniel Hart"]);
   });
 
   it("turns a document into a file entity with leads", async () => {
@@ -218,9 +218,9 @@ describe("dropped files", () => {
       { label: "File created", at: "2023-01-02T03:04:05Z" },
       { label: "File modified", at: "2024-06-07T08:09:10Z" },
     ]);
-    expect([file.props?.author, file.props?.company, file.props?.tool, file.props?.size]).toEqual(["Ada Quill", "Example Harbour Ltd", "Microsoft Office Word 16.0000", "1.2 KB (1,271 bytes)"]);
+    expect([file.props?.author, file.props?.company, file.props?.tool, file.props?.size]).toEqual(["Daniel Hart", "Example Harbour Ltd", "Microsoft Office Word 16.0000", "1.2 KB (1,271 bytes)"]);
     expect(r.entities.slice(1).map((e) => [e.type, e.value, e.confidence])).toEqual([
-      ["name", "Ada Quill", "likely"],
+      ["name", "Daniel Hart", "likely"],
       ["name", "Example Clerk", "likely"],
       ["org", "Example Harbour Ltd", "likely"],
       ["hash", "b".repeat(64), "confirmed"],
@@ -233,10 +233,10 @@ describe("dropped files", () => {
   it("keeps a plain file plain, and splits an author with an address", () => {
     const plain = fileEntities({ name: "x.bin", size: 10, mime: "", sha: "c".repeat(64), meta: null }, { hashSource: false });
     expect([plain.entities.length, plain.edges.length, plain.entities[0].props]).toEqual([1, 0, { name: "x.bin", size: "10 bytes" }]);
-    const mail = fileEntities({ name: "m.pdf", size: 10, mime: "", sha: "d".repeat(64), meta: { format: "PDF", author: "Ada Quill <ada@example.org>" } }, { hashSource: false });
+    const mail = fileEntities({ name: "m.pdf", size: 10, mime: "", sha: "d".repeat(64), meta: { format: "PDF", author: "Daniel Hart <daniel@example.org>" } }, { hashSource: false });
     expect(mail.entities.slice(1).map((e) => [e.type, e.value])).toEqual([
-      ["email", "ada@example.org"],
-      ["name", "Ada Quill"],
+      ["email", "daniel@example.org"],
+      ["name", "Daniel Hart"],
     ]);
   });
 });

@@ -306,7 +306,7 @@ _REPO_NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 
 def repo_url(url: str) -> str | None:
     """The repository's https URL as the repo type's value: host and path lowercased, no
-    trailing slash or .git (https://github.com/ada-quill/notes)."""
+    trailing slash or .git (https://github.com/drv0id/notes)."""
     link = http_url(url)
     if not link or not link.startswith("https://"):
         return None

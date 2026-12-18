@@ -117,7 +117,7 @@ def permutations(full_name: str) -> list[str]:
 def _full_name(entity: Entity) -> str:
     if entity.type != "name":
         return entity.label
-    # "Ada Quill example.com" is a name typed with its company's domain (for email patterns)
+    # "Daniel Hart example.com" is a name typed with its company's domain (for email patterns)
     return without_domain(entity.value)
 
 

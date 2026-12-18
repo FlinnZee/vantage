@@ -62,7 +62,7 @@ def frames(text: str) -> list[dict]:
 
 async def test_full_run_is_framed_as_sse():
     async with client() as c:
-        r = await c.post("/investigate", json={"value": " Alice@Example.com ", "kind": "auto", "depth": 2})
+        r = await c.post("/investigate", json={"value": " Nadia@Example.com ", "kind": "auto", "depth": 2})
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
     assert r.headers["cache-control"] == "no-cache"
@@ -72,23 +72,23 @@ async def test_full_run_is_framed_as_sse():
 
     start = events[0]
     assert start["seed"] == {
-        "id": "email:alice@example.com",
+        "id": "email:nadia@example.com",
         "type": "email",
-        "label": "alice@example.com",
-        "value": "alice@example.com",
+        "label": "nadia@example.com",
+        "value": "nadia@example.com",
         "source": "input",
         "sources": ["input"],
         "depth": 0,
         "seed": True,
     }
-    assert start["plan"] == [{"source_id": "mailer", "name": "Mailer", "entity_id": "email:alice@example.com", "depth": 0}]
+    assert start["plan"] == [{"source_id": "mailer", "name": "Mailer", "entity_id": "email:nadia@example.com", "depth": 0}]
     assert isinstance(start["run_id"], str) and start["run_id"]
 
     batches = [e for e in events if e["event"] == "batch"]
     first = batches[0]
-    assert first["source_id"] == "mailer" and first["parent"] == "email:alice@example.com" and first["depth"] == 1
+    assert first["source_id"] == "mailer" and first["parent"] == "email:nadia@example.com" and first["depth"] == 1
     ids = {e["id"] for e in first["entities"]}
-    assert {"username:alice", "domain:example.com", "email:alice@example.com"} <= ids
+    assert {"username:alice", "domain:example.com", "email:nadia@example.com"} <= ids
     # depth 2 pivots on the confirmed domain, not on the unverified username
     pivot = [b for b in batches if b["source_id"] == "dommer"]
     assert pivot and pivot[0]["parent"] == "domain:example.com" and pivot[0]["depth"] == 2
@@ -135,7 +135,7 @@ async def test_schema_errors_are_422(body):
 
 async def test_sources_restrict_the_run():
     async with client() as c:
-        r = await c.post("/investigate", json={"value": "alice@example.com", "depth": 2, "sources": ["dommer"]})
+        r = await c.post("/investigate", json={"value": "nadia@example.com", "depth": 2, "sources": ["dommer"]})
     events = frames(r.text)
     assert events[0]["plan"] == []
     assert events[-1]["event"] == "done" and events[-1]["entities"] == 0
@@ -192,7 +192,7 @@ async def test_settings_roundtrip_and_sources(tmp_path):
             "takes_ens": False,
             "chains": None,
         }
-        r = await c.post("/investigate", json={"value": "alice@example.com", "depth": 2})
+        r = await c.post("/investigate", json={"value": "nadia@example.com", "depth": 2})
     events = frames(r.text)
     skipped = [e for e in events if e["event"] == "source" and e["source_id"] == "dommer"]
     assert skipped == []  # disabled sources are only reported for the entity that was asked about
@@ -279,7 +279,7 @@ def test_entity_types_match_the_ui():
          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
         # a 32-character hex string that would also pass as a legacy Bitcoin address reads as a hash
         ("1a2b3c4d5e6f7a8b9c1d2e3f4a5b6c7d", "auto", "hash", "1a2b3c4d5e6f7a8b9c1d2e3f4a5b6c7d"),
-        ("ada-quill", "auto", "username", "ada-quill"),
+        ("daniel-hart", "auto", "username", "daniel-hart"),
         ("abc123", "auto", "username", "abc123"),
     ],
 )
@@ -318,7 +318,7 @@ async def test_expand_takes_the_new_types():
         assert r.status_code == 200 and frames(r.text)[0]["seed"]["value"] == "AS64500"
         r = await c.post("/expand", json={"entity": {"type": "asn", "value": "nope"}, "depth": 1})
         assert r.status_code == 422
-        for t, v in [("certificate", "3a1f"), ("repo", "https://example.org/ada-quill/notes"), ("pgp_key", "ABCD1234")]:
+        for t, v in [("certificate", "3a1f"), ("repo", "https://example.org/daniel-hart/notes"), ("pgp_key", "ABCD1234")]:
             r = await c.post("/expand", json={"entity": {"type": t, "value": v}, "depth": 1})
             assert r.status_code == 200 and frames(r.text)[0]["seed"]["type"] == t
 
@@ -448,14 +448,14 @@ async def test_keys_api_refuses_to_store_without_a_secure_store():
 async def test_keyed_source_is_skipped_until_its_key_is_set(ring):
     calls = Calls()
     async with client(transforms=keyed_fakes(calls)) as c:
-        r = await c.post("/investigate", json={"value": "ada@example.com"})
+        r = await c.post("/investigate", json={"value": "daniel@example.com"})
         events = frames(r.text)
         states = [e for e in events if e["event"] == "source" and e["source_id"] == "shodanish"]
         assert states[-1]["state"] == "skipped" and states[-1]["error"] == NEEDS_KEY
         assert calls.keys == []  # it never ran
 
         await c.put("/keys/shodan", json={"value": SECRET})
-        r = await c.post("/investigate", json={"value": "ada@example.com"})
+        r = await c.post("/investigate", json={"value": "daniel@example.com"})
     events = frames(r.text)
     states = [e for e in events if e["event"] == "source" and e["source_id"] == "shodanish"]
     assert states[-1]["state"] == "done" and calls.keys == [SECRET]
@@ -524,19 +524,19 @@ def keyed_events(events: list[dict]) -> list[dict]:
 async def test_a_keyed_source_without_a_key_is_reported_once_and_never_scheduled(ring):
     d = Domains()
     async with client(transforms=d.transforms()) as c:
-        r = await c.post("/investigate", json={"value": "ada@example.com", "depth": 2})
+        r = await c.post("/investigate", json={"value": "daniel@example.com", "depth": 2})
     events = frames(r.text)
     assert events[-1]["event"] == "done" and events[-1]["entities"] == 21
     # one line for the searched entity, from the source that takes it; nothing per domain
     assert keyed_events(events) == [
-        {"event": "source", "source_id": "k_mail", "name": "Keyed mail", "entity_id": "email:ada@example.com",
+        {"event": "source", "source_id": "k_mail", "name": "Keyed mail", "entity_id": "email:daniel@example.com",
          "depth": 0, "state": "skipped", "error": NEEDS_KEY},
     ]
     assert [p["source_id"] for p in events[0]["plan"]] == ["spread", "k_mail"]
     # the store was asked once per key, and never again during the run
     assert ring.reads == 2 and d.ran == []
     async with client(transforms=d.transforms()) as c:
-        await c.post("/investigate", json={"value": "ada@example.com", "depth": 2})
+        await c.post("/investigate", json={"value": "daniel@example.com", "depth": 2})
     assert ring.reads == 2  # what is known is reused by the next run
 
 
@@ -546,7 +546,7 @@ async def test_a_keyed_source_with_a_key_reads_it_once_per_run(ring):
         await c.put("/keys/hunter", json={"value": SECRET})
         await c.put("/keys/shodan", json={"value": SECRET})
         ring.calls.clear()
-        r = await c.post("/investigate", json={"value": "ada@example.com", "depth": 2})
+        r = await c.post("/investigate", json={"value": "daniel@example.com", "depth": 2})
     events = frames(r.text)
     assert events[-1]["event"] == "done"
     dom = [v for name, v in d.ran if name == "dom"]
@@ -559,7 +559,7 @@ async def test_keyed_sources_are_planned_out_when_the_store_is_locked(ring):
     ring.fail = KeyringLocked("locked")
     d = Domains()
     async with client(transforms=d.transforms()) as c:
-        r = await c.post("/investigate", json={"value": "ada@example.com", "depth": 2})
+        r = await c.post("/investigate", json={"value": "daniel@example.com", "depth": 2})
     skipped = keyed_events(frames(r.text))
     assert [(e["source_id"], e["error"]) for e in skipped] == [("k_mail", "The test store is locked. Unlock it and try again.")]
     assert ring.reads == 1 and d.ran == []
@@ -569,7 +569,7 @@ async def test_a_source_turned_off_keeps_its_own_message_and_its_key_is_not_read
     d = Domains()
     async with client(tmp_path, transforms=d.transforms()) as c:
         await c.put("/settings", json={"disabled_sources": ["k_mail"]})
-        r = await c.post("/investigate", json={"value": "ada@example.com", "depth": 2})
+        r = await c.post("/investigate", json={"value": "daniel@example.com", "depth": 2})
         events = frames(r.text)
         assert [(e["source_id"], e["error"]) for e in keyed_events(events)] == [("k_mail", "Turned off in settings")]
         assert ring.reads == 1  # hunter only, to plan the run

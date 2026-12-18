@@ -32,7 +32,7 @@ def note_for(result, entity_id):
 # ---------------------------------------------------------------- Have I Been Pwned
 BREACHES = [
     {
-        "Name": "ExampleShop",
+        "Name": "OldForum",
         "Title": "Example Shop",
         "Domain": "example.com",
         "BreachDate": "2019-05-01",
@@ -47,21 +47,21 @@ BREACHES = [
         "IsMalware": False,
         "IsStealerLog": False,
     },
-    {"Name": "QuillList", "Title": "Quill List", "BreachDate": "2021-02-03", "DataClasses": ["Email addresses"], "IsSpamList": True, "IsVerified": False, "PwnCount": 10},
+    {"Name": "HartList", "Title": "Hart List", "BreachDate": "2021-02-03", "DataClasses": ["Email addresses"], "IsSpamList": True, "IsVerified": False, "PwnCount": 10},
 ]
 PASTES = [
     {"Source": "Pastebin", "Id": "AbCd1234", "Title": "dump", "Date": "2020-01-02T03:04:05Z", "EmailCount": 50},
     {"Source": "AdHocUrl", "Id": "https://example.org/list.txt", "Title": None, "Date": None, "EmailCount": 3},
     {"Source": "QuickLeak", "Id": "zzz", "Date": None, "EmailCount": 1},
 ]
-ADA = "ada@example.com"
+DANIEL = "daniel@example.com"
 
 
 def hibp_routes(breaches, pastes):
     return routes(
         {
-            f"haveibeenpwned.com/api/v3/breachedaccount/{ADA}": breaches,
-            f"haveibeenpwned.com/api/v3/pasteaccount/{ADA}": pastes,
+            f"haveibeenpwned.com/api/v3/breachedaccount/{DANIEL}": breaches,
+            f"haveibeenpwned.com/api/v3/pasteaccount/{DANIEL}": pastes,
         }
     )
 
@@ -69,13 +69,13 @@ def hibp_routes(breaches, pastes):
 async def test_hibp_breaches_and_pastes():
     rec = Recorder(hibp_routes(json_response(BREACHES), json_response(PASTES)))
     async with make_ctx(rec) as ctx:
-        result = await hibp.hibp(ent("email", ADA), keyed(ctx))
+        result = await hibp.hibp(ent("email", DANIEL), keyed(ctx))
     first = rec.requests[0]
     assert first.headers["hibp-api-key"] == KEY and first.url.params["truncateResponse"] == "false"
-    assert [r.url.path for r in rec.requests] == [f"/api/v3/breachedaccount/{ADA}", f"/api/v3/pasteaccount/{ADA}"]
+    assert [r.url.path for r in rec.requests] == [f"/api/v3/breachedaccount/{DANIEL}", f"/api/v3/pasteaccount/{DANIEL}"]
 
     breaches = by_type(result.entities, "breach")
-    assert [b.value for b in breaches] == ["QuillList", "ExampleShop"]  # most recent first
+    assert [b.value for b in breaches] == ["HartList", "OldForum"]  # most recent first
     shop = breaches[1]
     assert shop.label == "Example Shop" and shop.confidence == "confirmed"
     assert shop.props["exposed"] == "email addresses, passwords, usernames"
@@ -84,7 +84,7 @@ async def test_hibp_breaches_and_pastes():
     assert [(f.label, f.value, f.severity) for f in shop.findings] == [("Breached in", "Example Shop (2019)", "high")]
     assert [(t.label, t.at) for t in shop.times] == [("Example Shop breach", "2019-05-01")]
     spam = breaches[0]
-    assert spam.findings[0].value == "Quill List (2021), a spam list" and spam.findings[0].severity == "low"
+    assert spam.findings[0].value == "Hart List (2021), a spam list" and spam.findings[0].severity == "low"
 
     pastes = {p.value: p for p in by_type(result.entities, "paste")}
     assert set(pastes) == {"https://pastebin.com/AbCd1234", "https://example.org/list.txt"}
@@ -92,28 +92,28 @@ async def test_hibp_breaches_and_pastes():
     assert dump.label == "dump" and dump.props["site"] == "Pastebin" and dump.props["addresses_in_paste"] == "50"
     assert [(t.label, t.at) for t in dump.times] == [("Pasted", "2020-01-02T03:04:05Z")]
     assert pastes["https://example.org/list.txt"].label == "Paste on a web page"
-    elsewhere = finding_map(note_for(result, f"email:{ADA}"))["In pastes elsewhere"]
+    elsewhere = finding_map(note_for(result, f"email:{DANIEL}"))["In pastes elsewhere"]
     assert "1 more paste" in elsewhere.value
-    assert (f"email:{ADA}", "breach:exampleshop", "breached in") in edges_of(result)
-    assert (f"email:{ADA}", "paste:https://pastebin.com/abcd1234", "appears in") in edges_of(result)
+    assert (f"email:{DANIEL}", "breach:oldforum", "breached in") in edges_of(result)
+    assert (f"email:{DANIEL}", "paste:https://pastebin.com/abcd1234", "appears in") in edges_of(result)
 
 
 async def test_hibp_a_clean_address_is_empty():
     async with make_ctx(lambda r: httpx.Response(404)) as ctx:
-        result = await hibp.hibp(ent("email", ADA), keyed(ctx))
+        result = await hibp.hibp(ent("email", DANIEL), keyed(ctx))
     assert result.entities == [] and result.note is None
 
 
 async def test_hibp_keeps_breaches_when_pastes_fail():
     async with make_ctx(hibp_routes(json_response(BREACHES), httpx.Response(503))) as ctx:
-        result = await hibp.hibp(ent("email", ADA), keyed(ctx))
+        result = await hibp.hibp(ent("email", DANIEL), keyed(ctx))
     assert len(by_type(result.entities, "breach")) == 2
     assert result.note.startswith("Pastes could not be checked this time")
 
 
 async def test_hibp_with_no_breaches_says_so_when_pastes_fail():
     async with make_ctx(hibp_routes(httpx.Response(404), httpx.Response(429, headers={"retry-after": "30"}))) as ctx:
-        result = await hibp.hibp(ent("email", ADA), keyed(ctx))
+        result = await hibp.hibp(ent("email", DANIEL), keyed(ctx))
     assert result.entities == []
     assert result.note.startswith("No known breaches. Pastes could not be checked this time")
 
@@ -129,7 +129,7 @@ async def test_hibp_with_no_breaches_says_so_when_pastes_fail():
         ("https://[::1]/x", False),
         ("https://router.lan/x", False),
         ("https://printer.local/", False),
-        ("https://ada:pw@example.org/list.txt", False),
+        ("https://daniel:pw@example.org/list.txt", False),
         ("javascript:alert(1)", False),
         ("https://localhost/", False),
     ],
@@ -137,14 +137,14 @@ async def test_hibp_with_no_breaches_says_so_when_pastes_fail():
 async def test_hibp_only_links_public_https_pastes(paste_id, kept):
     pastes = [{"Source": "AdHocUrl", "Id": paste_id, "Date": None, "EmailCount": 1}]
     async with make_ctx(hibp_routes(httpx.Response(404), json_response(pastes))) as ctx:
-        result = await hibp.hibp(ent("email", ADA), keyed(ctx))
+        result = await hibp.hibp(ent("email", DANIEL), keyed(ctx))
     assert [p.value for p in by_type(result.entities, "paste")] == ([paste_id] if kept else [])
 
 
 async def test_hibp_without_a_user_agent_says_so():
     async with make_ctx(lambda r: httpx.Response(403)) as ctx:
         with pytest.raises(SourceError) as err:
-            await hibp.hibp(ent("email", ADA), keyed(ctx))
+            await hibp.hibp(ent("email", DANIEL), keyed(ctx))
     assert "user agent" in str(err.value)
 
 
@@ -161,15 +161,15 @@ DOMAIN_SEARCH = {
         "country": "US",
         "emails": [
             {
-                "value": "Ada.Quill@example.com",
+                "value": "Daniel.Hart@example.com",
                 "type": "personal",
                 "confidence": 94,
                 "sources": [
                     {"domain": "example.org", "uri": "https://example.org/team", "extracted_on": "2024-03-01", "last_seen_on": "2026-11-01", "still_on_page": True},
                     {"domain": "example.org", "uri": "https://example.org/blog", "extracted_on": "2025-01-05", "last_seen_on": "2025-06-01", "still_on_page": False},
                 ],
-                "first_name": "Ada",
-                "last_name": "Quill",
+                "first_name": "Daniel",
+                "last_name": "Hart",
                 "position": "Engineer",
                 "seniority": "senior",
                 "department": "it",
@@ -192,19 +192,19 @@ async def test_hunter_domain_search():
     assert request.url.params["domain"] == "example.com" and request.url.params["limit"] == "10"
 
     emails = {e.value: e for e in by_type(result.entities, "email")}
-    assert set(emails) == {"ada.quill@example.com", "info@example.com"}  # only the domain's own addresses
-    ada = emails["ada.quill@example.com"]
-    assert ada.confidence == "likely" and emails["info@example.com"].confidence == "unverified"
-    assert ada.props["position"] == "Engineer" and ada.props["hunter_score"] == "94%"
-    assert ada.props["pages_found_on"] == "2" and ada.props["hunter_status"] == "valid"
-    assert [(t.label, t.at) for t in ada.times] == [("First seen on the web", "2024-03-01"), ("Last seen on the web", "2026-11-01")]
+    assert set(emails) == {"daniel.hart@example.com", "info@example.com"}  # only the domain's own addresses
+    daniel = emails["daniel.hart@example.com"]
+    assert daniel.confidence == "likely" and emails["info@example.com"].confidence == "unverified"
+    assert daniel.props["position"] == "Engineer" and daniel.props["hunter_score"] == "94%"
+    assert daniel.props["pages_found_on"] == "2" and daniel.props["hunter_status"] == "valid"
+    assert [(t.label, t.at) for t in daniel.times] == [("First seen on the web", "2024-03-01"), ("Last seen on the web", "2026-11-01")]
     name = by_type(result.entities, "name")[0]
-    assert name.value == "Ada Quill" and name.confidence == "likely"
+    assert name.value == "Daniel Hart" and name.confidence == "likely"
     org = by_type(result.entities, "org")[0]
     assert org.value == "Example Inc"
     assert edges_of(result) >= {
-        ("domain:example.com", "email:ada.quill@example.com", "email"),
-        ("email:ada.quill@example.com", "name:ada quill", "name"),
+        ("domain:example.com", "email:daniel.hart@example.com", "email"),
+        ("email:daniel.hart@example.com", "name:daniel hart", "name"),
         ("domain:example.com", "org:example inc", "company"),
     }
     note = note_for(result, "domain:example.com")
@@ -226,7 +226,7 @@ async def test_hunter_email_check():
         "data": {
             "status": "invalid",
             "score": 12,
-            "email": ADA,
+            "email": DANIEL,
             "disposable": False,
             "webmail": False,
             "gibberish": True,
@@ -240,9 +240,9 @@ async def test_hunter_email_check():
     }
     rec = Recorder(json_response(body))
     async with make_ctx(rec) as ctx:
-        result = await hunter.hunter_verify(ent("email", ADA), keyed(ctx))
-    assert rec.requests[0].url.path == "/v2/email-verifier" and rec.requests[0].url.params["email"] == ADA
-    note = note_for(result, f"email:{ADA}")
+        result = await hunter.hunter_verify(ent("email", DANIEL), keyed(ctx))
+    assert rec.requests[0].url.path == "/v2/email-verifier" and rec.requests[0].url.params["email"] == DANIEL
+    note = note_for(result, f"email:{DANIEL}")
     found = finding_map(note)
     assert found["Address does not exist"].severity == "medium"
     assert found["Machine-made address"].severity == "low"
@@ -250,20 +250,20 @@ async def test_hunter_email_check():
     pages = by_type(result.entities, "url")
     assert [p.value for p in pages] == ["https://example.org/contact"]
     assert pages[0].props["still_on_page"] == "no" and pages[0].confidence == "likely"
-    assert (f"email:{ADA}", "url:https://example.org/contact", "found on") in edges_of(result)
+    assert (f"email:{DANIEL}", "url:https://example.org/contact", "found on") in edges_of(result)
 
 
 @pytest.mark.parametrize("status, words", [(202, "still checking"), (222, "did not give Hunter a clear answer")])
 async def test_hunter_email_check_in_progress(status, words):
     async with make_ctx(lambda r: httpx.Response(status, text="")) as ctx:
-        result = await hunter.hunter_verify(ent("email", ADA), keyed(ctx))
+        result = await hunter.hunter_verify(ent("email", DANIEL), keyed(ctx))
     assert result.entities == [] and words in result.note
 
 
 async def test_hunter_legal_refusal_is_skipped():
     async with make_ctx(lambda r: json_response({"errors": []}, 451)) as ctx:
         with pytest.raises(SourceSkipped):
-            await hunter.hunter_verify(ent("email", ADA), keyed(ctx))
+            await hunter.hunter_verify(ent("email", DANIEL), keyed(ctx))
 
 
 # ---------------------------------------------------------------- numverify
@@ -397,13 +397,13 @@ WHOIS = {
         "updatedDate": "2026-02-01T00:00:00Z",
         "expiresDate": "2027-03-02T10:20:30Z",
         "registrant": {
-            "name": "Ada Quill",
-            "organization": "Quill Labs",
+            "name": "Daniel Hart",
+            "organization": "Hart Labs",
             "street1": "1 Example Street",
             "city": "Lisbon",
             "country": "PORTUGAL",
             "countryCode": "PT",
-            "email": "Ada@Example.com",
+            "email": "Daniel@Example.com",
             "telephone": "+44.2079460123",
         },
         "administrativeContact": {"name": "REDACTED FOR PRIVACY", "email": "abc123@withheldforprivacy.com"},
@@ -433,16 +433,16 @@ async def test_whoisxml_current_record():
     assert note.props["domain_age"] == "4,300 days" and note.findings == []
     orgs = {o.value: o for o in by_type(result.entities, "org")}
     assert orgs["Example Registrar, Inc."].props["iana_id"] == "9999"
-    owner = orgs["Quill Labs"]
+    owner = orgs["Hart Labs"]
     assert owner.confidence == "confirmed" and owner.props["country"] == "PORTUGAL" and owner.props["place"] == "Lisbon"
     assert "street" not in json.dumps(owner.to_dict()).lower()
     emails = {e.value for e in by_type(result.entities, "email")}
-    assert emails == {"ada@example.com", "hostmaster@example.org"}  # the privacy service's address is left out
+    assert emails == {"daniel@example.com", "hostmaster@example.org"}  # the privacy service's address is left out
     phones = {p.value for p in by_type(result.entities, "phone")}
     assert phones == {"+442079460123", "+12025550173"}
     assert edges_of(result) >= {
-        ("domain:example.com", "org:quill labs", "registrant"),
-        ("domain:example.com", "email:ada@example.com", "registrant email"),
+        ("domain:example.com", "org:hart labs", "registrant"),
+        ("domain:example.com", "email:daniel@example.com", "registrant email"),
         ("domain:example.com", "email:hostmaster@example.org", "technical email"),
         ("domain:example.com", "phone:+442079460123", "registrant phone"),
     }
@@ -483,10 +483,10 @@ async def test_whoisxml_history():
         "recordsCount": 3,
         "records": [
             {"domainName": "example.com", "registrarName": "Old Registrar LLC",
-             "registrantContact": {"name": "Ada Quill", "email": "ada.old@example.org", "telephone": "+1.2025550173"},
+             "registrantContact": {"name": "Daniel Hart", "email": "daniel.old@example.org", "telephone": "+1.2025550173"},
              "audit": {"createdDate": "2016-01-01 00:00:00 UTC"}},
             {"domainName": "example.com", "registrarName": "Old Registrar LLC",
-             "registrantContact": {"name": "Ada Quill"}, "audit": {"createdDate": "2018-05-05 00:00:00 UTC"}},
+             "registrantContact": {"name": "Daniel Hart"}, "audit": {"createdDate": "2018-05-05 00:00:00 UTC"}},
             {"domainName": "example.com", "registrarName": "Example Registrar, Inc.",
              "registrantContact": {"name": "REDACTED FOR PRIVACY", "email": "q@contactprivacy.com"},
              "audit": {"createdDate": "2021-01-01 00:00:00 UTC"}},
@@ -498,18 +498,18 @@ async def test_whoisxml_history():
     request = rec.requests[0]
     assert request.url.host == "whois-history.whoisxmlapi.com" and request.url.params["mode"] == "purchase"
     person = by_type(result.entities, "person")[0]
-    assert person.value == "Ada Quill" and person.confidence == "likely"
+    assert person.value == "Daniel Hart" and person.confidence == "likely"
     assert [(t.label, t.at) for t in person.times] == [
         ("First in WHOIS for example.com", "2016-01-01T00:00:00Z"),
         ("Last in WHOIS for example.com", "2018-05-05T00:00:00Z"),
     ]
     assert [o.value for o in by_type(result.entities, "org")] == ["Example Registrar, Inc.", "Old Registrar LLC"]
-    assert [e.value for e in by_type(result.entities, "email")] == ["ada.old@example.org"]
+    assert [e.value for e in by_type(result.entities, "email")] == ["daniel.old@example.org"]
     assert [p.value for p in by_type(result.entities, "phone")] == ["+12025550173"]
     assert edges_of(result) >= {
-        ("domain:example.com", "person:ada quill", "past registrant"),
+        ("domain:example.com", "person:daniel hart", "past registrant"),
         ("domain:example.com", "org:old registrar llc", "past registrar"),
-        ("domain:example.com", "email:ada.old@example.org", "past registrant email"),
+        ("domain:example.com", "email:daniel.old@example.org", "past registrant email"),
     }
     note = note_for(result, "domain:example.com")
     assert note.props["whois_records"] == "3"

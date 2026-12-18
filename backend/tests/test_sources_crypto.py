@@ -161,7 +161,7 @@ async def test_a_balance_that_is_not_a_number_is_not_shown():
 
 
 # ---------------------------------------------------------------- ENS
-NAME = "ada-quill.eth"
+NAME = "daniel-hart.eth"
 ETH = "0x" + "ab" * 20
 
 
@@ -178,17 +178,17 @@ async def test_ens_address_records_are_capped():
 
 
 @pytest.mark.parametrize(
-    "record", ["https://twitter.com/ada_quill", "twitter.com/ada_quill", "https://www.twitter.com/ada_quill/", "https://x.com/ada_quill", "@ada_quill", "https://mobile.twitter.com/ada_quill"]
+    "record", ["https://twitter.com/daniel_hart", "twitter.com/daniel_hart", "https://www.twitter.com/daniel_hart/", "https://x.com/daniel_hart", "@daniel_hart", "https://mobile.twitter.com/daniel_hart"]
 )
 async def test_ens_twitter_records_written_as_links_are_kept(record):
     answer = json_response({"name": NAME, "address": ETH, "records": {"com.twitter": record}})
     async with make_ctx(routes({f"enstate.rs/n/{NAME}": answer})) as ctx:
         result = await chain_ens.ens(ent("domain", NAME), ctx)
-    assert [a.value for a in by_type(result.entities, "account")] == ["https://x.com/ada_quill"]
+    assert [a.value for a in by_type(result.entities, "account")] == ["https://x.com/daniel_hart"]
 
 
 async def test_ens_link_to_another_site_is_still_refused():
-    answer = json_response({"name": NAME, "address": ETH, "records": {"com.twitter": "https://twitter.example.com/ada_quill", "com.github": "https://gitlab.com/ada"}})
+    answer = json_response({"name": NAME, "address": ETH, "records": {"com.twitter": "https://twitter.example.com/daniel_hart", "com.github": "https://gitlab.com/daniel"}})
     async with make_ctx(routes({f"enstate.rs/n/{NAME}": answer})) as ctx:
         result = await chain_ens.ens(ent("domain", NAME), ctx)
     assert by_type(result.entities, "account") == []

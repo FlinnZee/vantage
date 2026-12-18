@@ -13,7 +13,7 @@ from engine.ids import edge_id, entity_id, norm_value
 @pytest.mark.parametrize(
     "type_, value, expected",
     [
-        ("email", "  Alice@Example.COM ", "email:alice@example.com"),
+        ("email", "  Nadia@Example.COM ", "email:nadia@example.com"),
         ("domain", "Example.com", "domain:example.com"),
         ("username", "JohnDoe", "username:johndoe"),
         ("discord", " 123456789012345678 ", "discord:123456789012345678"),

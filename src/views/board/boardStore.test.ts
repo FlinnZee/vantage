@@ -13,7 +13,7 @@ describe("drawing a link from a hidden card", () => {
     startLinking(id);
     expect(useApp.getState().doc.hidden ?? []).not.toContain(id);
     expect(useBoardUI.getState().linking).toEqual({ from: id });
-    expect(useApp.getState().toasts.map((t) => t.text)).toEqual(["ExampleShop was hidden on the board. It is shown again so the link can be drawn from it."]);
+    expect(useApp.getState().toasts.map((t) => t.text)).toEqual(["OldForum was hidden on the board. It is shown again so the link can be drawn from it."]);
 
     // a card that is on show starts a link without a word
     useApp.setState({ toasts: [] });

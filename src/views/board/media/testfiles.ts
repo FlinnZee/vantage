@@ -1,5 +1,5 @@
 // Small made-up files for the parser tests, built in code so no binary fixture sits in the
-// repository. Ada Quill, Example Harbour Ltd, the Examplecam and every date here are invented.
+// repository. Daniel Hart, Example Harbour Ltd, the Examplecam and every date here are invented.
 // Nothing in the app imports this file.
 
 export const latin1 = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
@@ -97,11 +97,11 @@ export function exifTiff(thumb: Uint8Array, le = false): Uint8Array {
       [0x0112, ...short(6)],
       [0x0131, ...asc("Firmware 1.02")],
       [0x0132, ...asc("2024:09:01 10:00:00")],
-      [0x013b, ...asc("Ada Quill")],
-      [0x013c, ...asc("ADA-LAPTOP")],
-      [0x8298, ...asc("(c) Ada Quill")],
+      [0x013b, ...asc("Daniel Hart")],
+      [0x013c, ...asc("DANIEL-LAPTOP")],
+      [0x8298, ...asc("(c) Daniel Hart")],
       [0x010e, ...asc("Harbour at dawn")],
-      [0x9c9d, ...ucs2("Ada Q.")],
+      [0x9c9d, ...ucs2("Daniel Q.")],
       [0x9c9e, ...ucs2("harbour; boats")],
       [0x8769, ...long(o.exif)],
       [0x8825, ...long(o.gps)],
@@ -113,7 +113,7 @@ export function exifTiff(thumb: Uint8Array, le = false): Uint8Array {
       [0x829a, ...rat([1, 250])],
       [0x829d, ...rat([28, 10])],
       [0x8827, ...short(200)],
-      [0xa430, ...asc("Ada Quill")],
+      [0xa430, ...asc("Daniel Hart")],
       [0xa431, ...asc("SN-000123")],
       [0xa434, ...asc("Example 35mm f/1.8")],
       [0xa435, ...asc("LN-998877")],
@@ -156,7 +156,7 @@ export const XMP = `<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/"
  xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#"
  xmp:CreatorTool="Example Photo Editor 3.1" xmp:ModifyDate="2024-09-01T10:00:00+02:00">
-<dc:creator><rdf:Seq><rdf:li>Ada Quill</rdf:li></rdf:Seq></dc:creator>
+<dc:creator><rdf:Seq><rdf:li>Daniel Hart</rdf:li></rdf:Seq></dc:creator>
 <xmpMM:History><rdf:Seq>
 <rdf:li stEvt:action="saved" stEvt:softwareAgent="Example Photo Editor 3.0"/>
 <rdf:li stEvt:action="saved" stEvt:softwareAgent="Example Photo Editor 3.1"/>
@@ -223,7 +223,7 @@ export function chartPng(): Uint8Array {
     [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
     pngChunk("IHDR", cat(u32be(w), u32be(h), [8, 0, 0, 0, 0])),
     pngChunk("eXIf", exifTiff(tinyJpeg(8, 8))),
-    pngChunk("tEXt", latin1("Author\0Ada Quill")),
+    pngChunk("tEXt", latin1("Author\0Daniel Hart")),
     pngChunk("tEXt", latin1("Comment\0made for a test")),
     pngChunk("tIME", Uint8Array.from([...u16be(2024), 9, 1, 10, 0, 0])),
     pngChunk("iTXt", cat(latin1("XML:com.adobe.xmp\0\0\0\0\0"), utf8(XMP))),
@@ -270,7 +270,7 @@ export async function zip(files: [string, string][], stored: string[] = []): Pro
 
 export const DOCX_CORE = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<dc:title>Harbour budget</dc:title><dc:creator>Ada Quill</dc:creator><cp:lastModifiedBy>Example Clerk</cp:lastModifiedBy><cp:revision>4</cp:revision>
+<dc:title>Harbour budget</dc:title><dc:creator>Daniel Hart</dc:creator><cp:lastModifiedBy>Example Clerk</cp:lastModifiedBy><cp:revision>4</cp:revision>
 <dcterms:created xsi:type="dcterms:W3CDTF">2023-01-02T03:04:05Z</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">2024-06-07T08:09:10Z</dcterms:modified>
 </cp:coreProperties>`;
 
@@ -291,7 +291,7 @@ export function reportOdt(): Promise<Uint8Array> {
   const meta = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.3">
 <office:meta>
-<meta:initial-creator>Ada Quill</meta:initial-creator>
+<meta:initial-creator>Daniel Hart</meta:initial-creator>
 <dc:creator>Example Editor Person</dc:creator>
 <meta:creation-date>2023-05-04T09:15:00</meta:creation-date>
 <dc:date>2024-02-01T16:30:00</dc:date>
@@ -340,7 +340,7 @@ export function pdfStream(dict: string, data: Uint8Array): Uint8Array {
 /** A PDF 1.5 whose Info dictionary sits in a compressed object stream. */
 export function objStmPdf(): Uint8Array {
   const inner: [number, string][] = [
-    [5, "<< /Title (Harbour \\(draft\\)) /Author <FEFF0041006400610020005100750069006C006C> /Creator (Example Writer) /Producer (Example PDF Library 2.0) /CreationDate (D:20230504091500+02'00') /ModDate (D:20240201163000Z) >>"],
+    [5, "<< /Title (Harbour \\(draft\\)) /Author <FEFF00440061006E00690065006C00200048006100720074> /Creator (Example Writer) /Producer (Example PDF Library 2.0) /CreationDate (D:20230504091500+02'00') /ModDate (D:20240201163000Z) >>"],
     [6, "<< /Type /Pages /Kids [ 7 0 R ] /Count 4 >>"],
   ];
   let head = "";
@@ -369,7 +369,7 @@ export async function reportPdf(): Promise<Uint8Array> {
 <pdf:Producer>Example PDF Library 2.0</pdf:Producer><pdf:Keywords>harbour</pdf:Keywords>
 <xmp:CreatorTool>ExampleOffice Writer</xmp:CreatorTool><xmp:CreateDate>2023-05-04T09:15:00Z</xmp:CreateDate>
 <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Quarterly harbour report</rdf:li></rdf:Alt></dc:title>
-<dc:creator><rdf:Seq><rdf:li>Ada Quill</rdf:li></rdf:Seq></dc:creator>
+<dc:creator><rdf:Seq><rdf:li>Daniel Hart</rdf:li></rdf:Seq></dc:creator>
 </rdf:Description></rdf:RDF></x:xmpmeta>
 <?xpacket end="w"?>`;
   const page = await deflate(latin1("BT /F1 12 Tf 72 720 Td (Harbour notes) Tj ET"), "deflate");
@@ -381,7 +381,7 @@ export async function reportPdf(): Promise<Uint8Array> {
       [3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>"],
       [4, pdfStream("/Filter /FlateDecode", page)],
       [5, pdfStream("/Type /Metadata /Subtype /XML /Filter /FlateDecode", await deflate(utf8(xmp), "deflate"))],
-      [6, "<< /Title (Quarterly harbour report) /Author (Ada Quill) /Subject (Boats & tides) /Creator (ExampleOffice Writer) /CreationDate (D:20230504091500Z) >>"],
+      [6, "<< /Title (Quarterly harbour report) /Author (Daniel Hart) /Subject (Boats & tides) /Creator (ExampleOffice Writer) /CreationDate (D:20230504091500Z) >>"],
     ],
     "/Root 1 0 R /Info 6 0 R"
   );
@@ -517,7 +517,7 @@ export function reportDoc(opts: { bigSummary?: boolean } = {}): Uint8Array {
   const summary = propertySet([
     [2, "Quarterly harbour report"],
     [3, "Boats & tides"],
-    [4, "Ada Quill"],
+    [4, "Daniel Hart"],
     [5, "harbour"],
     [7, "Normal.dot"],
     [8, "Example Editor Person"],

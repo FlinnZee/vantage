@@ -224,9 +224,9 @@ def test_child_env_leaves_out_the_token_and_the_appimage_libraries(tmp_path):
     env = {
         "VANTAGE_TOKEN": "s3cret-token-value",
         "VANTAGE_TOR": "/opt/tor/tor",
-        "HOME": "/home/ada",
+        "HOME": "/home/daniel",
         "APPDIR": appdir,
-        "APPIMAGE": "/home/ada/Vantage.AppImage",
+        "APPIMAGE": "/home/daniel/Vantage.AppImage",
         # what the AppImage's AppRun and its GTK hook set, as PyInstaller then hands it on
         "LD_LIBRARY_PATH": "/frozen/_internal",
         "LD_LIBRARY_PATH_ORIG": f"{appdir}/usr/lib/:{appdir}/usr/lib/x86_64-linux-gnu/:{appdir}/lib/:/opt/extra/lib",
@@ -245,7 +245,7 @@ def test_child_env_leaves_out_the_token_and_the_appimage_libraries(tmp_path):
     assert out["XDG_DATA_DIRS"] == "/usr/share:/usr/local/share"
     # variables that only pointed into the image go altogether
     assert "GIO_MODULE_DIR" not in out and "PYTHONPATH" not in out and "LD_LIBRARY_PATH_ORIG" not in out
-    assert out["APPDIR"] == appdir and out["DISPLAY"] == ":0" and out["HOME"] == "/home/ada"
+    assert out["APPDIR"] == appdir and out["DISPLAY"] == ":0" and out["HOME"] == "/home/daniel"
 
     # nothing but the image's own libraries: tor gets the system's
     only = {**env, "LD_LIBRARY_PATH_ORIG": f"{appdir}/usr/lib/:{appdir}/lib/"}
@@ -268,20 +268,20 @@ def test_upstream_proxy_options():
     assert tor.upstream_options(None) == []
     assert tor.upstream_options("http://198.51.100.7") == ["HTTPSProxy 198.51.100.7:80"]
     assert tor.upstream_options("socks5://[2001:db8::7]") == ["Socks5Proxy [2001:db8::7]:1080"]
-    assert tor.upstream_options("http://ada:p%22w%5C@proxy.example:3128") == [
+    assert tor.upstream_options("http://daniel:p%22w%5C@proxy.example:3128") == [
         "HTTPSProxy proxy.example:3128",
-        'HTTPSProxyAuthenticator "ada:p\\"w\\\\"',
+        'HTTPSProxyAuthenticator "daniel:p\\"w\\\\"',
     ]
-    assert tor.upstream_options("socks5h://ada:pw%23x@198.51.100.7:1080") == [
+    assert tor.upstream_options("socks5h://daniel:pw%23x@198.51.100.7:1080") == [
         "Socks5Proxy 198.51.100.7:1080",
-        'Socks5ProxyUsername "ada"',
+        'Socks5ProxyUsername "daniel"',
         'Socks5ProxyPassword "pw#x"',
     ]
     with pytest.raises(TorError, match="both a user name and a password"):
-        tor.upstream_options("socks5://ada@198.51.100.7:1080")
+        tor.upstream_options("socks5://daniel@198.51.100.7:1080")
     with pytest.raises(TorError, match="characters"):
-        tor.upstream_options("socks5://ada:a%0Ab@198.51.100.7:1080")
-    assert tor.shown_proxy("socks5h://ada:pw@198.51.100.7:1080") == "socks5h://198.51.100.7:1080"
+        tor.upstream_options("socks5://daniel:a%0Ab@198.51.100.7:1080")
+    assert tor.shown_proxy("socks5h://daniel:pw@198.51.100.7:1080") == "socks5h://198.51.100.7:1080"
     assert tor.shown_proxy("http://[2001:db8::7]") == "http://[2001:db8::7]"
 
 
@@ -416,13 +416,13 @@ def torrc(tmp_path) -> str:
 
 
 def test_tor_connects_through_the_proxy_that_was_set_before(make, tmp_path):
-    svc, store = make(proxy="socks5h://ada:pw@198.51.100.20:1080")
+    svc, store = make(proxy="socks5h://daniel:pw@198.51.100.20:1080")
     first = svc.enable()
     assert first["upstream"] == "socks5h://198.51.100.20:1080"  # never the password
     wait_for(lambda: running(svc))
     assert torrc(tmp_path).splitlines() == [
         "Socks5Proxy 198.51.100.20:1080",
-        'Socks5ProxyUsername "ada"',
+        'Socks5ProxyUsername "daniel"',
         'Socks5ProxyPassword "pw"',
     ]
     if sys.platform != "win32":
@@ -431,7 +431,7 @@ def test_tor_connects_through_the_proxy_that_was_set_before(make, tmp_path):
     assert not any("pw" in a for a in argv)  # the command line is readable by every local user
     assert (tmp_path / "appdata" / "tor" / "torrc-defaults").read_text() == ""
     svc.disable()
-    assert store.current.proxy == "socks5h://ada:pw@198.51.100.20:1080"
+    assert store.current.proxy == "socks5h://daniel:pw@198.51.100.20:1080"
     assert svc.status()["upstream"] is None
 
     # turned on again without a proxy: the old upstream is gone from the torrc

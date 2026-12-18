@@ -106,11 +106,11 @@ ANALYTICS = {
     "ExposedBreaches": {
         "breaches_details": [
             {
-                "breach": "ExampleShop",
+                "breach": "OldForum",
                 "xposed_date": "2021",
                 "xposed_data": "Email addresses;Names;Passwords",
                 "xposed_records": 120000,
-                "domain": "exampleshop.example",
+                "domain": "oldforum.example",
                 "password_risk": "plaintext",
             },
             {"breach": "Forum", "xposed_date": "2016", "xposed_data": "Email addresses;Usernames"},
@@ -124,8 +124,8 @@ async def test_breaches_from_analytics():
     async with make_ctx(handler) as ctx:
         result = await email.xposedornot(ent("email", "a@example.com"), ctx)
     shop, forum = by_type(result.entities, "breach")
-    assert shop.value == "ExampleShop" and shop.findings[0].severity == "high"
-    assert shop.findings[0].value == "ExampleShop (2021)"
+    assert shop.value == "OldForum" and shop.findings[0].severity == "high"
+    assert shop.findings[0].value == "OldForum (2021)"
     assert shop.props["exposed"] == "email addresses, names, passwords" and shop.props["records"] == "120,000"
     assert shop.times[0].at == "2021"
     assert forum.findings[0].severity == "medium"
@@ -187,9 +187,9 @@ async def test_email_recon_on_free_mail_and_role_accounts():
 async def test_gravatar_profile_v3():
     profile = {
         "profile_url": "https://gravatar.com/janedoe",
-        "display_name": "Jane Doe",
+        "display_name": "Mira Lind",
         "avatar_url": "https://0.gravatar.com/avatar/x",
-        "location": "Colombo",
+        "location": "Lisbon",
         "verified_accounts": [
             {"service_label": "GitHub", "url": "https://github.com/jdoe-dev", "is_hidden": False},
             {"service_label": "Hidden", "url": "https://example.com/h", "is_hidden": True},
@@ -203,8 +203,8 @@ async def test_gravatar_profile_v3():
     assert set(accounts) == {"Gravatar", "GitHub"}
     assert accounts["GitHub"].confidence == "confirmed" and accounts["GitHub"].props["username"] == "jdoe-dev"
     assert by_type(result.entities, "username")[0].value == "jdoe-dev"
-    assert by_type(result.entities, "person")[0].label == "Jane Doe"
-    assert by_type(result.entities, "location")[0].value == "Colombo"
+    assert by_type(result.entities, "person")[0].label == "Mira Lind"
+    assert by_type(result.entities, "location")[0].value == "Lisbon"
     assert by_type(result.entities, "url")[0].value == "https://jane.example"
 
 
@@ -581,10 +581,10 @@ CATALOGUE = {
     "status": "success",
     "exposedBreaches": [
         {
-            "breachID": "ExampleShop",
+            "breachID": "OldForum",
             "breachedDate": "2021-03-04T00:00:00+00:00",
             "addedDate": "2021-06-01T10:00:00+00:00",
-            "domain": "exampleshop.example",
+            "domain": "oldforum.example",
             "exposedData": ["Email addresses", "Names", "Passwords", "Phone numbers"],
             "exposedRecords": 120000,
             "exposureDescription": "A fictional shop lost its customer table.",
@@ -621,8 +621,8 @@ async def test_breach_details_from_the_catalogue(catalogue_cache):
     assert shop.props["passwords"] == "stored in plain text" and shop.props["about"].startswith("A fictional shop")
     assert shop.props["exposed"] == "email addresses, names, passwords"  # the address's own answer is kept
     assert shop.props["verified"] == "Yes"
-    assert [(t.label, t.at) for t in shop.times] == [("ExampleShop breach", "2021-03-04")]
-    assert shop.findings[0].value == "ExampleShop (2021)" and shop.findings[0].severity == "high"
+    assert [(t.label, t.at) for t in shop.times] == [("OldForum breach", "2021-03-04")]
+    assert shop.findings[0].value == "OldForum (2021)" and shop.findings[0].severity == "high"
     assert forum.times[0].at == "2016" and result.note is None  # not in the catalogue: the year stays
     assert "plaintext" not in str([e.to_dict() for e in result.entities])
     # one catalogue download serves every lookup
@@ -764,8 +764,8 @@ def test_rsa_key_sizes_from_der():
 def _repo(name, pushed, **kw):
     return {
         "name": name,
-        "owner": {"login": "ada-quill"},
-        "html_url": f"https://github.com/ada-quill/{name}",
+        "owner": {"login": "daniel-hart"},
+        "html_url": f"https://github.com/daniel-hart/{name}",
         "pushed_at": pushed,
         "created_at": "2020-01-01T00:00:00Z",
         "fork": False,
@@ -779,7 +779,7 @@ async def test_github_repositories_and_organisations():
         _repo("Field-Guide", "2025-02-01T00:00:00Z", description="A guide", language="Go", stargazers_count=7, forks_count=2, archived=False),
         _repo("someone-elses", "2026-01-01T00:00:00Z", fork=True),
     ]
-    orgs = [{"login": "quill-press", "description": "Small press", "avatar_url": "https://avatars.githubusercontent.com/u/1"}]
+    orgs = [{"login": "hart-press", "description": "Small press", "avatar_url": "https://avatars.githubusercontent.com/u/1"}]
     calls = []
 
     def handler(request):
@@ -787,22 +787,22 @@ async def test_github_repositories_and_organisations():
         return json_response(repos if request.url.path.endswith("/repos") else orgs)
 
     async with make_ctx(handler) as ctx:
-        result = await github.github_repos(ent("username", "ada-quill"), ctx)
-    assert calls[0] == ("/users/ada-quill/repos", {"type": "owner", "sort": "pushed", "per_page": "30"})
+        result = await github.github_repos(ent("username", "daniel-hart"), ctx)
+    assert calls[0] == ("/users/daniel-hart/repos", {"type": "owner", "sort": "pushed", "per_page": "30"})
     (account,) = by_type(result.entities, "account")
-    assert account.value == "https://github.com/ada-quill"
+    assert account.value == "https://github.com/daniel-hart"
     found = by_type(result.entities, "repo")
     assert [r.value for r in found] == [
-        "https://github.com/ada-quill/field-guide",
-        "https://github.com/ada-quill/old-notes",
-        "https://github.com/ada-quill/someone-elses",
+        "https://github.com/daniel-hart/field-guide",
+        "https://github.com/daniel-hart/old-notes",
+        "https://github.com/daniel-hart/someone-elses",
     ]
     guide = found[0]
-    assert guide.label == "ada-quill/Field-Guide" and guide.url == guide.value and guide.confidence == "confirmed"
+    assert guide.label == "daniel-hart/Field-Guide" and guide.url == guide.value and guide.confidence == "confirmed"
     assert guide.props["stars"] == "7" and guide.props["language"] == "Go" and guide.props["fork"] == "no"
     assert found[2].props["fork"] == "yes"
     (org,) = by_type(result.entities, "org")
-    assert org.value == "https://github.com/quill-press" == org.url and org.label == "quill-press"
+    assert org.value == "https://github.com/hart-press" == org.url and org.label == "hart-press"
     labels = {(e.source, e.target): e.label for e in result.edges}
     assert labels[(account.id, guide.id)] == "owns" and labels[(account.id, org.id)] == "member of"
     assert result.note is None
@@ -820,20 +820,20 @@ async def test_github_repositories_missing_user_and_long_lists():
     assert calls == ["/users/nobody/repos"]  # no organisations asked for a user that is not there
 
     many = [_repo(f"r{i}", f"2024-01-{i + 1:02d}T00:00:00Z") for i in range(25)]
-    handler = routes({"api.github.com/users/ada-quill/repos": json_response(many), "api.github.com/users/ada-quill/orgs": json_response([])})
+    handler = routes({"api.github.com/users/daniel-hart/repos": json_response(many), "api.github.com/users/daniel-hart/orgs": json_response([])})
     async with make_ctx(handler) as ctx:
-        result = await github.github_repos(ent("username", "ada-quill"), ctx)
+        result = await github.github_repos(ent("username", "daniel-hart"), ctx)
     assert len(by_type(result.entities, "repo")) == github.MAX_REPOS and "20 most recently pushed" in result.note
 
-    nothing = routes({"api.github.com/users/ada-quill/repos": json_response([]), "api.github.com/users/ada-quill/orgs": json_response([])})
+    nothing = routes({"api.github.com/users/daniel-hart/repos": json_response([]), "api.github.com/users/daniel-hart/orgs": json_response([])})
     async with make_ctx(nothing) as ctx:
-        assert (await github.github_repos(ent("username", "ada-quill"), ctx)).entities == []
+        assert (await github.github_repos(ent("username", "daniel-hart"), ctx)).entities == []
 
 
 def test_repo_values_are_normalised():
-    assert github.repo_url("https://GitHub.com/Ada-Quill/Notes.git/") == "https://github.com/ada-quill/notes"
-    assert github.repo_url("https://github.com/ada-quill") is None
-    assert github.repo_url("http://github.com/ada-quill/notes") is None
+    assert github.repo_url("https://GitHub.com/Daniel-Hart/Notes.git/") == "https://github.com/daniel-hart/notes"
+    assert github.repo_url("https://github.com/daniel-hart") is None
+    assert github.repo_url("http://github.com/daniel-hart/notes") is None
 
 
 async def test_github_person_carries_the_website_domain():

@@ -249,7 +249,7 @@ class Transform:
     # True for a heavy source that only runs on the entity the person asked about (the search
     # or the expanded entity), never on entities a run finds on the way
     root_only: bool = False
-    # True for a source that can look up ENS names (ada-quill.eth). Every other source taking
+    # True for a source that can look up ENS names (drv0id.eth). Every other source taking
     # domains is never offered one: .eth is not in the DNS.
     takes_ens: bool = False
 

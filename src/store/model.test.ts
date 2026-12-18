@@ -181,19 +181,19 @@ describe("exports", () => {
     const d0 = blankCase("md");
     const ent = (e: Partial<Entity> & Pick<Entity, "type" | "value" | "label">): Entity => ({ id: `${e.type}:${e.value}`, source: "test", ...e });
     const list = [
-      ent({ type: "email", value: "ada@example.org", label: "Ada Quill" }),
-      ent({ type: "url", value: "https://example.org/ada-quill/profile?tab=about", label: "Profile on example.org" }),
+      ent({ type: "email", value: "ada@example.org", label: "dr.v0id" }),
+      ent({ type: "url", value: "https://example.org/drv0id/profile?tab=about", label: "Profile on example.org" }),
       ent({ type: "certificate", value: "04a1b2c3d4e5f60718293a4b5c6d7e8f9012", label: "example.org (issued 2024-03-01)" }),
       ent({ type: "transaction", value: "9f2c4a7be1d0c3f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9", label: "0.5 BTC on 2024-02-01" }),
-      ent({ type: "repo", value: "https://example.org/git/ada-quill/notes", label: "ada-quill/notes" }),
+      ent({ type: "repo", value: "https://example.org/git/drv0id/notes", label: "drv0id/notes" }),
       ent({ type: "asn", value: "AS64496", label: "AS64496" }),
     ];
     const d = applyBatch(d0, list, []);
     const md = buildMarkdown(d);
     expect(md).toContain("`ada@example.org`");
-    for (const label of ["Profile on example.org", "example.org (issued 2024-03-01)", "0.5 BTC on 2024-02-01", "ada-quill/notes"]) expect(md).toContain(label);
+    for (const label of ["Profile on example.org", "example.org (issued 2024-03-01)", "0.5 BTC on 2024-02-01", "drv0id/notes"]) expect(md).toContain(label);
     expect(md).toContain("`AS64496`");
-    for (const raw of ["04a1b2c3d4e5f6", "9f2c4a7be1d0", "profile?tab=about", "/git/ada-quill"]) expect(md).not.toContain(raw);
+    for (const raw of ["04a1b2c3d4e5f6", "9f2c4a7be1d0", "profile?tab=about", "/git/drv0id"]) expect(md).not.toContain(raw);
   });
 
   it("lists targets and hand links in the Markdown summary", () => {

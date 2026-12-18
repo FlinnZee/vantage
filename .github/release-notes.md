@@ -1,3 +1,10 @@
+Vantage 2.1.1 replaces the demo case. Nothing else changes from 2.1.0, so the notes for 2.1 follow below.
+
+- The demo case now follows the handle `drv0id`: the same 18 results, 5 findings and 8 sources, with every name, address and place made up.
+- Cases you saved are left as they are.
+
+---
+
 Vantage 2.1 nearly triples the sources, adds optional API keys for nine services, builds Tor in, places IP addresses from an offline database, and comes as Linux packages too. Cases from 2.0 open as they are.
 
 ### More sources
@@ -52,7 +59,7 @@ Each release now has a `.deb` (Ubuntu, Debian, Kali, Parrot, Mint), an `.rpm` (F
 
 ### Installing
 
-**Windows:** download `Vantage_2.1.0_x64-setup.exe` below and run it. It installs over 2.0 and keeps your cases and settings. Windows SmartScreen may warn that the publisher is unknown, because the installer is not code-signed: choose **More info**, then **Run anyway**. The `.msi` is there for managed installs.
+**Windows:** download `Vantage_2.1.1_x64-setup.exe` below and run it. It installs over 2.0 and 2.1.0 and keeps your cases and settings. Windows SmartScreen may warn that the publisher is unknown, because the installer is not code-signed: choose **More info**, then **Run anyway**. The `.msi` is there for managed installs.
 
 **Linux:** download the package for your distribution and install it with your package manager, or make the AppImage executable and run it.
 

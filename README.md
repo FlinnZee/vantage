@@ -36,7 +36,7 @@ add more sources.
 <br/>
 
 <div align="center">
-<img src=".github/assets/screenshots/burst.gif" width="900" alt="A search for the sample username ada-quill: results burst out of the seed while sources answer, then the board zooms out to its tile view" />
+<img src=".github/assets/screenshots/burst.gif" width="900" alt="A search for the sample username drv0id: results burst out of the seed while sources answer, then the board zooms out to its tile view" />
 <br/>
 <sub>A search in the sample case. Everything shown is fictional.</sub>
 </div>

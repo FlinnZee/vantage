@@ -18,7 +18,7 @@ describe("the demo case", () => {
 
   it("keeps GitHub as the platform name on its fictional host", () => {
     const gh = Object.values(doc.entities).find((e) => e.label === "GitHub")!;
-    expect(gh.url).toBe("https://github.example/ada-quill");
+    expect(gh.url).toBe("https://github.example/drv0id");
     expect(gh.props?.platform).toBe("GitHub");
   });
 

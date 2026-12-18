@@ -163,7 +163,7 @@ export function fileEntities(f: FileFacts, opts: { hashSource: boolean }): ReadF
     const v = usefulName(raw);
     if (!v) return;
     roles.push(role);
-    // "Ada Quill <ada@example.org>" and plain addresses both give the address
+    // "Daniel Hart <daniel@example.org>" and plain addresses both give the address
     const mail = /<([^>\s]+@[^>\s]+)>/.exec(v)?.[1] ?? (EMAIL.test(v) ? v : undefined);
     const name = usefulName(v.replace(/<[^>]*>/, "").trim());
     if (mail && EMAIL.test(mail)) {

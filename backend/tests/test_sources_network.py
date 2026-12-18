@@ -1,7 +1,7 @@
 """Hardening of the network sources: hostile pages and sitemaps, the shared thread pool, services
 that say stop, shared certificates. Offline: canned answers only.
 
-Only fictional names (example.com, example.org, ada-quill.example) and documentation addresses
+Only fictional names (example.com, example.org, daniel-hart.example) and documentation addresses
 (203.0.113.0/24, 198.51.100.0/24) appear here.
 """
 import asyncio
@@ -375,7 +375,7 @@ def _crt_row(serial, names):
 
 
 def test_a_shared_certificate_does_not_feed_its_other_sites_into_the_run():
-    few = ["example.com", "www.example.com", "example.org", "ada-quill.example"]
+    few = ["example.com", "www.example.com", "example.org", "daniel-hart.example"]
     many = ["example.com", *(f"customer{i}.example.net" for i in range(12))]
     certs = crtsh_certificates([_crt_row("0a", few), _crt_row("0b", many)], "example.com")
     from engine.registry import Result
@@ -384,7 +384,7 @@ def test_a_shared_certificate_does_not_feed_its_other_sites_into_the_run():
     root = ent("domain", "example.com")
     notes = link_certificates(out, root, certs, "named on the same certificate (crt.sh)")
     linked = {e.value for e in by_type(out.entities, "domain")}
-    assert linked == {"example.org", "ada-quill.example"}  # the ordinary certificate's pivots only
+    assert linked == {"example.org", "daniel-hart.example"}  # the ordinary certificate's pivots only
     assert len(by_type(out.entities, "certificate")) == 2
     (note,) = notes
     assert "12 other sites" in note and "customer0.example.net" in note and "not linked" in note

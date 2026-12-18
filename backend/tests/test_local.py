@@ -40,18 +40,18 @@ async def test_discord_transform_reports_creation_time():
 
 
 def test_name_permutations():
-    got = permutations("John Doe")
-    assert got[:5] == ["johndoe", "john.doe", "john_doe", "jdoe", "johnd"]
+    got = permutations("Mira Lind")
+    assert got[:5] == ["miralind", "mira.lind", "mira_lind", "mlind", "miral"]
     assert 6 <= len(got) <= 10 and len(set(got)) == len(got)
     assert "josealvarez" in permutations("José Álvarez")
-    assert "johnqpublic" in permutations("John Q Public")
+    assert "miraqlind" in permutations("Mira Q Lind")
     assert permutations("Madonna") == []
     assert permutations("李 小龍") == []
 
 
 async def test_permutations_are_unverified_guesses():
-    result = await name_permutations(ent("name", "Ada Quill"), CTX)
+    result = await name_permutations(ent("name", "Daniel Hart"), CTX)
     assert result.entities and all(e.type == "username" and e.confidence == "unverified" for e in result.entities)
     assert all(edge.label == "name variant" for edge in result.edges)
-    person = ent("person", "https://github.com/ada", label="Ada Quill")
-    assert (await name_permutations(person, CTX)).entities[0].value == "adaquill"
+    person = ent("person", "https://github.com/daniel", label="Daniel Hart")
+    assert (await name_permutations(person, CTX)).entities[0].value == "danielhart"

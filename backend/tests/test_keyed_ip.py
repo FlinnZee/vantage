@@ -298,7 +298,7 @@ def abuse_answer(reports=None):
             "reports": reports
             if reports is not None
             else [
-                {"reportedAt": "2026-12-10T12:00:00+00:00", "comment": "PRIVATE COMMENT about ada-quill", "categories": [14, 18]},
+                {"reportedAt": "2026-12-10T12:00:00+00:00", "comment": "PRIVATE COMMENT about daniel-hart", "categories": [14, 18]},
                 {"reportedAt": "2026-12-09T12:00:00+00:00", "comment": "another comment", "categories": [18, 22, 99]},
             ],
         }
@@ -324,7 +324,7 @@ async def test_abuseipdb_reports_scores_and_kinds_but_never_comments():
     assert [(t.label, t.at) for t in note.times] == [("Last reported for abuse", "2026-12-10T12:00:00Z")]
     assert [d.value for d in by_type(result.entities, "domain")] == ["scanner.example.org"]
     text = json.dumps([e.to_dict() for e in result.entities])
-    assert "comment" not in text.lower() and "ada-quill" not in text
+    assert "comment" not in text.lower() and "daniel-hart" not in text
 
 
 async def test_abuseipdb_clean_address_says_so():
@@ -346,7 +346,7 @@ async def test_abuseipdb_asks_again_without_reports_when_they_do_not_fit():
 
 
 # ---------------------------------------------------------------- VirusTotal
-FILE_BYTES = b"ada-quill sample file"
+FILE_BYTES = b"daniel-hart sample file"
 MD5 = hashlib.md5(FILE_BYTES).hexdigest()
 SHA1 = hashlib.sha1(FILE_BYTES).hexdigest()
 SHA256 = hashlib.sha256(FILE_BYTES).hexdigest()

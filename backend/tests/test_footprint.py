@@ -403,9 +403,9 @@ async def test_whatsmyname_rules_read_the_first_answer_only():
 
 async def test_whatsmyname_requests_use_our_user_agent_and_strip_characters():
     entry = wmn(strip_bad_char=".", headers={"Accept": "application/json", "Accept-Language": "en"})
-    check, _, calls = await rule_result(entry, page(body="profile-header"), username="ada.quill")
+    check, _, calls = await rule_result(entry, page(body="profile-header"), username="daniel.hart")
     (request,) = calls
-    assert request.url.path == "/u/adaquill" and check.profile == "https://example.org/u/adaquill"
+    assert request.url.path == "/u/danielhart" and check.profile == "https://example.org/u/danielhart"
     assert request.headers["user-agent"] == Settings().user_agent
     assert request.headers["accept"] == "application/json" and request.headers["accept-language"] == "en"
 
@@ -439,14 +439,14 @@ async def test_scan_stays_within_its_limits_and_is_fast_at_full_size():
     settings = Settings(timeout=5.0, concurrency=16)
     async with make_ctx(handler, settings=settings) as ctx:
         started = time.monotonic()
-        checks = await fp.scan(ctx.net, fp.SITES + fp.WMN_SITES, "ada-quill", deadline=30)
+        checks = await fp.scan(ctx.net, fp.SITES + fp.WMN_SITES, "daniel-hart", deadline=30)
         took = time.monotonic() - started
     attempted = [c for c in checks if c.state != "skipped"]
     assert len(attempted) >= 500 and all(c.state == "absent" for c in attempted)
     assert peak["all"] <= fp.scan_limit(16) and peak["host"] <= PER_HOST
     # one request per site, each to its own address with its query intact
     assert max(requests.values()) == 1 and sum(requests.values()) == len(attempted)
-    assert "https://archive.org/advancedsearch.php?q=ada-quill&output=json" in requests
+    assert "https://archive.org/advancedsearch.php?q=daniel-hart&output=json" in requests
     assert took < 5, took
 
 
@@ -476,9 +476,9 @@ async def test_a_data_update_can_swap_the_list(tmp_path):
         assert fp.use_wmn(tmp_path / "missing.json") == 0 and len(fp.WMN_SITES) == 1
 
         async with make_ctx(lambda r: page(body='<div class="profile-header">x</div>')) as ctx:
-            result = await fp.whatsmyname(ent("username", "ada-quill"), ctx)
+            result = await fp.whatsmyname(ent("username", "daniel-hart"), ctx)
         (account,) = result.entities
-        assert account.value == "https://example.org/u/ada-quill" and account.props["site_list"] == "WhatsMyName"
+        assert account.value == "https://example.org/u/daniel-hart" and account.props["site_list"] == "WhatsMyName"
     finally:
         fp.WMN_SITES, fp.WMN_SKIPPED = before
 
@@ -538,7 +538,7 @@ def test_whatsmyname_profiles_meet_other_sources_on_one_node():
     twitch = fp.parse_wmn(wmn(uri_check="https://tracker.example.net/{account}", uri_pretty="https://twitch.tv/{account}/"))
     tiktok = fp.parse_wmn(wmn(uri_check="https://www.tiktok.com/@{account}?lang=en"))
     keep = fp.parse_wmn(wmn(uri_check="https://example.org/user?id={account}&lang=en"))
-    assert fp.build_url(twitch.url, "ada_quill") == "https://twitch.tv/ada_quill"
-    assert fp.build_url(tiktok.url, "ada.quill") == "https://www.tiktok.com/@ada.quill"
+    assert fp.build_url(twitch.url, "daniel_hart") == "https://twitch.tv/daniel_hart"
+    assert fp.build_url(tiktok.url, "daniel.hart") == "https://www.tiktok.com/@daniel.hart"
     assert tiktok.check.endswith("?lang=en")  # what is asked for stays as the list wrote it
     assert keep.url == "https://example.org/user?id={u}&lang=en"

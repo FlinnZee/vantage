@@ -42,9 +42,9 @@ KEY = "test-key-0123456789"
 CASES = {
     "abuseipdb": (("ip", "203.0.113.9"), "api.abuseipdb.com", ("header", "Key")),
     "censys_host": (("ip", "203.0.113.9"), "api.platform.censys.io", ("header", "Authorization")),
-    "hibp": (("email", "ada@example.com"), "haveibeenpwned.com", ("header", "hibp-api-key")),
+    "hibp": (("email", "daniel@example.com"), "haveibeenpwned.com", ("header", "hibp-api-key")),
     "hunter_domain": (("domain", "example.com"), "api.hunter.io", ("header", "X-API-KEY")),
-    "hunter_verify": (("email", "ada@example.com"), "api.hunter.io", ("header", "X-API-KEY")),
+    "hunter_verify": (("email", "daniel@example.com"), "api.hunter.io", ("header", "X-API-KEY")),
     "numverify": (("phone", "+12025550173"), "apilayer.net", ("query", "access_key")),
     "securitytrails_subdomains": (("domain", "example.com"), "api.securitytrails.com", ("header", "APIKEY")),
     "securitytrails_history": (("domain", "example.com"), "api.securitytrails.com", ("header", "APIKEY")),
@@ -423,7 +423,7 @@ def test_digits_that_int_cannot_read_are_not_a_count(raw):
     [
         ("virustotal", ("domain", "example.com"), {"data": {"attributes": {"last_analysis_stats": {"malicious": "²"}}}}),
         ("abuseipdb", ("ip", "203.0.113.9"), {"data": {"abuseConfidenceScore": "²", "totalReports": "²"}}),
-        ("hibp", ("email", "ada-quill@example.com"), None),
+        ("hibp", ("email", "daniel-hart@example.com"), None),
     ],
 )
 async def test_a_count_written_in_other_digits_is_left_out(keys, source_id, entity, answer):

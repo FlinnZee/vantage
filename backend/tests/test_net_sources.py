@@ -98,7 +98,7 @@ def test_murmur3_is_signed_like_mmh3_and_favicon_hash_matches_shodan():
     assert net_common.murmur3_32(b"foo") == -156908512  # mmh3.hash("foo")
     # mmh3.hash(base64.encodebytes(body)), computed with the mmh3 package
     assert net_common.favicon_hash(bytes(range(256)) * 3) == 1836528006
-    assert net_common.favicon_hash(b"\x00\x00\x01\x00" + b"ada-quill favicon" * 10) == 331832567
+    assert net_common.favicon_hash(b"\x00\x00\x01\x00" + b"daniel-hart favicon" * 10) == 155712347
 
 
 # ---------------------------------------------------------------- certificates

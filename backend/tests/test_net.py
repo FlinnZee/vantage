@@ -431,12 +431,12 @@ async def test_a_query_already_in_the_url_is_kept():
         await n.get("https://avatars.example/a.png?s=200&gravatarproxy=n")
         await n.get("https://avatars.example/b.png?x-expires=1&x-signature=a%2Bb%3D")
         await n.get("https://api.example/v1?fields=all", params={"key": "abc"})
-        await n.get("https://api.example/v2", params={"q": "ada quill"})
+        await n.get("https://api.example/v2", params={"q": "daniel hart"})
     assert seen == [
         "https://avatars.example/a.png?s=200&gravatarproxy=n",
         "https://avatars.example/b.png?x-expires=1&x-signature=a%2Bb%3D",
         "https://api.example/v1?fields=all&key=abc",
-        "https://api.example/v2?q=ada+quill",
+        "https://api.example/v2?q=daniel+hart",
     ]
 
 
@@ -450,7 +450,7 @@ async def test_post_sends_a_json_body_and_reads_the_answer():
     async with net(handler) as n:
         res = await n.post(
             "https://rpc.example/?api=1",
-            json={"jsonrpc": "2.0", "id": 1, "method": "getBalance", "params": ["ada-quill"]},
+            json={"jsonrpc": "2.0", "id": 1, "method": "getBalance", "params": ["daniel-hart"]},
             headers={"Accept": "application/json", "content-type": "text/plain"},
         )
     assert res.ok and res.json()["result"] == 5
@@ -458,7 +458,7 @@ async def test_post_sends_a_json_body_and_reads_the_answer():
     assert request.method == "POST" and str(request.url) == "https://rpc.example/?api=1"
     assert request.headers["content-type"] == "application/json"
     assert request.headers["accept"] == "application/json"
-    assert request.content == b'{"jsonrpc":"2.0","id":1,"method":"getBalance","params":["ada-quill"]}'
+    assert request.content == b'{"jsonrpc":"2.0","id":1,"method":"getBalance","params":["daniel-hart"]}'
 
 
 @pytest.mark.parametrize(
