@@ -650,7 +650,8 @@ function BoardCanvas() {
 
     for (const id of tweens.current.keys()) if (!entities[id] && !notes[id] && !images[id]) tweens.current.delete(id);
 
-    const same = next.length === prev.size && next.every((n) => prev.get(n.id) === n);
+    // prev is empty after a case switch, so an empty case would look unchanged and keep the old cards
+    const same = !switched && next.length === prev.size && next.every((n) => prev.get(n.id) === n);
     if (!same) {
       nodesRef.current = next;
       setNodes(next);
